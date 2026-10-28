@@ -28,6 +28,10 @@ type querier interface {
 	QueryContext(ctx context.Context, command string, arguments []string) (string, error)
 }
 
+type parser interface {
+	ToNodes(sections [][]gouci.Option) []Node
+}
+
 type fetcher interface {
 	ShowContext(ctx context.Context, path []string) ([][]gouci.Option, error)
 	GetContext(ctx context.Context, path []string) (string, error)
@@ -48,6 +52,7 @@ type test struct {
 type Passwall struct {
 	conn Resolver
 	run  querier
+	conv parser
 
 	options fetcher
 	changes pusher
@@ -61,6 +66,7 @@ func New(conn Resolver) *Passwall {
 	return &Passwall{
 		conn: conn,
 		run:  &run{},
+		conv: &conv{},
 
 		options: uci,
 		changes: uci,
@@ -79,27 +85,7 @@ func (p *Passwall) NodesContext(ctx context.Context) ([]Node, error) {
 		return nil, fmt.Errorf("%s: %w. %w", name, ErrFaultyUCI, err)
 	}
 
-	nodes := p.toNodes(sections)
+	nodes := p.conv.ToNodes(sections)
 
 	return nodes, nil
-}
-
-func (p *Passwall) toNodes(sections [][]gouci.Option) []Node {
-	var nodes []Node
-
-	if len(sections) == 0 {
-		return nodes
-	}
-
-	for _, section := range sections {
-		if len(section[0].Values) > 0 && section[0].Values[0] != "nodes" {
-			continue
-		}
-
-		if len(section) >= 2 {
-			nodes = append(nodes, Node{Options: section[1:]})
-		}
-	}
-
-	return nodes
 }
