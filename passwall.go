@@ -9,85 +9,94 @@ package gopasswall
 
 import (
 	"context"
+	"errors"
 	gouci "fastswitch/internal/pkg/go-uci"
-	"time"
+	"fmt"
 )
 
-type Passwall struct {
-	s *skala
+const name = "passwall2"
+
+var (
+	ErrFaultyUCI = errors.New("quering uci resulted in failure")
+)
+
+type Resolver interface {
+	Credentials() []string
 }
 
-func New(proto Carrier) *Passwall {
-	uci := gouci.New(proto)
+type querier interface {
+	QueryContext(ctx context.Context, command string, arguments []string) (string, error)
+}
+
+type fetcher interface {
+	ShowContext(ctx context.Context, path []string) ([][]gouci.Option, error)
+	GetContext(ctx context.Context, path []string) (string, error)
+}
+
+type pusher interface {
+	CommitContext(ctx context.Context, path []string) error
+	SetContext(ctx context.Context, path []string, value string) error
+	RevertContext(ctx context.Context, path []string) error
+}
+
+type test struct {
+	handler  string
+	strategy string
+	rate     int
+}
+
+type Passwall struct {
+	conn Resolver
+	run  querier
+
+	options fetcher
+	changes pusher
+
+	t *test
+}
+
+func New(conn Resolver) *Passwall {
+	uci := gouci.New(conn)
 
 	return &Passwall{
-		s: &skala{
-			proto: proto,
-			exe:   &exe{},
+		conn: conn,
+		run:  &run{},
 
-			options: uci,
-			changes: uci,
+		options: uci,
+		changes: uci,
 
-			test: &test{
-				handler:  "/usr/share/passwall2/test.sh",
-				strategy: "url_test_node",
-				rate:     5,
-			},
-
-			name: "passwall2",
+		t: &test{
+			handler:  fmt.Sprintf("/usr/share/%s/test.sh", name),
+			strategy: "url_test_node",
+			rate:     5,
 		},
 	}
 }
 
-type Node struct {
-	Options []gouci.Option
-	Latency NodeLatency
-}
-
-type NodeLatency struct {
-	Time      time.Duration
-	Reachable bool
-	Error     error
-}
-
-func (n *Node) ID() string {
-	return n.Options[0].Path[1]
-}
-
-func (n *Node) Option(name string) (string, []string) {
-	for _, option := range n.Options {
-		if option.Path[2] == name {
-			return option.Path[2], option.Values
-		}
-	}
-
-	return "", nil
-}
-
 func (p *Passwall) NodesContext(ctx context.Context) ([]Node, error) {
-	sections, err := p.s.AllNodesContext(ctx)
+	sections, err := p.options.ShowContext(ctx, []string{name})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%s: %w. %w", name, ErrFaultyUCI, err)
 	}
 
 	nodes := p.toNodes(sections)
 
-	if len(nodes) == 0 {
-		return nil, ErrNoNodes
-	}
-
-	return nil, nil
+	return nodes, nil
 }
 
 func (p *Passwall) toNodes(sections [][]gouci.Option) []Node {
 	var nodes []Node
 
+	if len(sections) == 0 {
+		return nodes
+	}
+
 	for _, section := range sections {
-		if section[0].Values[0] != "nodes" {
+		if len(section[0].Values) > 0 && section[0].Values[0] != "nodes" {
 			continue
 		}
 
-		if len(section) == 3 {
+		if len(section) >= 2 {
 			nodes = append(nodes, Node{Options: section[1:]})
 		}
 	}
