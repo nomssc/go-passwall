@@ -20,19 +20,11 @@ func (c *Conversion) ToNodes(components []uci.Component, to *[]models.Node) erro
 	}
 
 	for _, component := range components {
-		node := &models.Node{}
+		node := models.Node{}
 		node.SetComponent(&component)
 
-		*to = append(*to, *node)
+		*to = append(*to, node)
 	}
 
 	return nil
-}
-
-func (c *Conversion) ToNode(component uci.Component, to *models.Node) error {
-	if to == nil {
-		return ErrForbidDestination
-	}
-
-	return to.SetComponent(&component)
 }

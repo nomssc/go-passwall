@@ -14,6 +14,7 @@ import (
 	"passwallswitch/internal/pkg/go-openwrt/uci"
 	"github.com/nomssc/go-passwall/internal/models"
 	"github.com/nomssc/go-passwall/internal/service"
+	"strings"
 )
 
 type Node struct {
@@ -25,8 +26,7 @@ func (n *Node) ID() string {
 }
 
 type Provider interface {
-	NodesContext(ctx context.Context) (*[]uci.Component, error)
-	NodeContext(ctx context.Context, id string) (*uci.Component, error)
+	NodesContext(ctx context.Context) ([]uci.Component, error)
 	ChangeNodeContext(ctx context.Context, id string) error
 	SaveContext(ctx context.Context) error
 }
@@ -56,7 +56,6 @@ func NewConnectionSSH(user, address string, port int, key string) *ConnectionSSH
 
 type Converter interface {
 	ToNodes(components []uci.Component, to *[]models.Node) error
-	ToNode(component uci.Component, to *models.Node) error
 }
 
 type Passwall struct {
@@ -66,6 +65,23 @@ type Passwall struct {
 }
 
 func New(conn Connector) *Passwall {
+	if conn == nil {
+		panic(ErrInvalidConnection)
+	}
+
+	switch c := conn.(type) {
+	case *ConnectionDefault:
+		if c == nil {
+			panic(ErrInvalidConnection)
+		}
+	case *ConnectionSSH:
+		if c == nil {
+			panic(ErrInvalidConnection)
+		}
+	default:
+		panic(ErrInvalidConnection)
+	}
+
 	binary := "passwall2"
 
 	return &Passwall{
@@ -79,9 +95,9 @@ func (p *Passwall) NodesContext(ctx context.Context) ([]Node, error) {
 		return nil, fmt.Errorf("%w. %w", ErrFailedProviding, err)
 	}
 
-	models := make([]models.Node, 0, len(*components))
+	models := make([]models.Node, 0, len(components))
 
-	err = p.conversion.ToNodes(*components, &models)
+	err = p.conversion.ToNodes(components, &models)
 	if err != nil {
 		return nil, ErrFailedConverting
 	}
@@ -95,25 +111,13 @@ func (p *Passwall) NodesContext(ctx context.Context) ([]Node, error) {
 	return nodes, nil
 }
 
-func (p *Passwall) NodeContext(ctx context.Context, id string) (Node, error) {
-	component, err := p.service.NodeContext(ctx, id)
-	if err != nil {
-		return Node{}, fmt.Errorf("%w. %w", ErrFailedProviding, err)
-	}
-
-	var model models.Node
-
-	err = p.conversion.ToNode(*component, &model)
-	if err != nil {
-		return Node{}, ErrFailedConverting
-	}
-
-	return Node{n: &model}, nil
-}
-
 // Implement reverting in defer
 
 func (p *Passwall) ChangeNodeContext(ctx context.Context, id string) error {
+	if strings.TrimSpace(id) == "" {
+		return ErrForbidID
+	}
+
 	err := p.service.ChangeNodeContext(ctx, id)
 	if err != nil {
 		return ErrFailedProviding
