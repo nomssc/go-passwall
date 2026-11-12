@@ -3,5 +3,10 @@ package service
 import "errors"
 
 var (
-	ErrFailedAccessingConfig = errors.New("service: failed accessing config")
+	ErrForbidID = errors.New("service: forbid id")
+)
+
+var (
+	ErrFailedAccessing = errors.New("service: failed accessing")
+	ErrFailedManaging  = errors.New("service: failed managing")
 )
