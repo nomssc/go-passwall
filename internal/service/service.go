@@ -131,11 +131,6 @@ func (s *Service) StartOnBootContext(ctx context.Context, value bool) error {
 		}
 	}
 
-	err = s.SaveContext(ctx)
-	if err != nil {
-		return err
-	}
-
 	return nil
 }
 
