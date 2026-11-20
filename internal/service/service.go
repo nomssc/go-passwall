@@ -5,123 +5,130 @@ import (
 	"errors"
 	"fmt"
 	"passwallswitch/internal/pkg/go-openwrt/initd"
-	"passwallswitch/internal/pkg/go-openwrt/tools/connection"
 	"passwallswitch/internal/pkg/go-openwrt/uci"
 	"strings"
 )
 
 var (
-	ErrForbidInput = errors.New("forbid input")
-
-	ErrInvalidID              = errors.New("invalid id")
-	ErrInvalidEmptyGroup      = errors.New("invalid empty group")
-	ErrInvalidNotExistingNode = errors.New("invalid not existing node")
-
-	ErrFailedAccessing   = errors.New("failed accessing")
-	ErrFailedManaging    = errors.New("failed managing")
-	ErrFailedProccessing = errors.New("failed processing")
+	ErrInvalidInput       = errors.New("invalid input")
+	ErrDefiningFailure    = errors.New("defining failure")
+	ErrControllingFailure = errors.New("controlling failure")
+	ErrEmptyResult        = errors.New("empty result")
 )
 
-type Accesser interface {
-	CommitContext(ctx context.Context) error
-	RevertContext(ctx context.Context) error
-	AddContext(ctx context.Context, ctype string) (string, error)
-	AddListContext(ctx context.Context, component, option string, value string) error
-	DeleteListContext(ctx context.Context, component, option string, value string) error
-	ShowContext(ctx context.Context) (uci.Poly, error)
-	GetContext(ctx context.Context, component, option string) ([]string, error)
-	SetContext(ctx context.Context, component, option string, value string) error
-	DeleteContext(ctx context.Context, component, option string) error
+type Connector interface {
+	Route() []string
+	PrepareRemote(arguments []string) []string
+	ClearSymbols(value string) string
+	Delimit() string
 }
 
-type Manager interface {
+type Pusher interface {
+	CommitContext(ctx context.Context, path ...string) error
+	RevertContext(ctx context.Context, path ...string) error
+}
+
+type Modifier interface {
+	AddContext(ctx context.Context, stype string) (string, error)
+	AddListContext(ctx context.Context, path []string, value string) error
+	SetContext(ctx context.Context, path []string, value string) error
+}
+
+type Remover interface {
+	DeleteContext(ctx context.Context, path []string) error
+	DeleteListContext(ctx context.Context, path []string, value string) error
+}
+
+type Viewer interface {
+	ShowContext(ctx context.Context, path ...string) (uci.Poly, error)
+	GetContext(ctx context.Context, path []string) ([]string, error)
+}
+
+type Definition struct {
+	stage  Pusher
+	change Modifier
+	delete Remover
+	look   Viewer
+}
+
+type Operator interface {
 	StartContext(ctx context.Context) error
 	StopContext(ctx context.Context) error
 	RestartContext(ctx context.Context) error
+}
+
+type Activator interface {
 	EnableContext(ctx context.Context) error
 	DisableContext(ctx context.Context) error
 }
 
+type Control struct {
+	cycle Operator
+	boot  Activator
+}
+
 type Service struct {
-	initd Manager
-	uci   Accesser
+	definition Definition
+	control    Control
 }
 
-func New(target string, conn connection.Connector) *Service {
+func New(target string, connection Connector) *Service {
+	uci := uci.New(target, connection)
+	initd := initd.New(target, connection)
+
 	return &Service{
-		initd: initd.New(target, conn),
-		uci:   uci.New(target, conn),
+		definition: Definition{
+			stage:  uci,
+			change: uci,
+			delete: uci,
+			look:   uci,
+		},
+		control: Control{
+			cycle: initd,
+			boot:  initd,
+		},
 	}
 }
 
-func (s *Service) NodesContext(ctx context.Context) ([]uci.Component, error) {
-	p, err := s.uci.ShowContext(ctx)
+func (s *Service) StartContext(ctx context.Context) error {
+	err := s.control.cycle.StartContext(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("%w. %w", ErrFailedAccessing, err)
+		return fmt.Errorf("%w: %w", ErrControllingFailure, err)
 	}
 
-	components, ok := p.OfKind("nodes")
-	if !ok {
-		return nil, fmt.Errorf("%w: %s", ErrFailedProccessing, ErrInvalidEmptyGroup)
-	}
-
-	filtered := make([]uci.Component, 0, len(components))
-
-	for _, component := range components {
-		option, ok := component.Option("protocol")
-		if !ok {
-			continue
-		}
-		protocol, ok := option.Value(0)
-		if !ok {
-			continue
-		}
-		if protocol == "_shunt" {
-			continue
-		}
-
-		filtered = append(filtered, component)
-	}
-
-	if len(filtered) == 0 {
-		return nil, fmt.Errorf("%w: %s", ErrFailedProccessing, ErrInvalidEmptyGroup)
-	}
-
-	return filtered, nil
+	return nil
 }
 
-func (s *Service) ChangeNodeContext(ctx context.Context, id string) (err error) {
-	if strings.TrimSpace(id) == "" {
-		return fmt.Errorf("%w: %s", ErrForbidInput, ErrInvalidID)
-	}
-
-	defer func() {
-		e := s.UndoContext(ctx)
-		if e != nil {
-			err = errors.Join(err, e)
-		}
-	}()
-
-	var found bool
-
-	components, err := s.NodesContext(ctx)
+func (s *Service) StopContext(ctx context.Context) error {
+	err := s.control.cycle.StopContext(ctx)
 	if err != nil {
-		return err
-	}
-	for _, component := range components {
-		if component.Name() == id {
-			found = true
-			break
-		}
+		return fmt.Errorf("%w: %w", ErrControllingFailure, err)
 	}
 
-	if !found {
-		return fmt.Errorf("%w: %s", ErrFailedProccessing, ErrInvalidNotExistingNode)
-	}
+	return nil
+}
 
-	err = s.uci.SetContext(ctx, "@global[0]", "node", id)
+func (s *Service) RestartContext(ctx context.Context) error {
+	err := s.control.cycle.RestartContext(ctx)
 	if err != nil {
-		return fmt.Errorf("%w. %w", ErrFailedAccessing, err)
+		return fmt.Errorf("%w: %w", ErrControllingFailure, err)
+	}
+
+	return nil
+}
+
+func (s *Service) StartOnBootContext(ctx context.Context, value bool) error {
+	switch value {
+	case true:
+		err := s.control.boot.EnableContext(ctx)
+		if err != nil {
+			return fmt.Errorf("%w: %w", ErrControllingFailure, err)
+		}
+	case false:
+		err := s.control.boot.DisableContext(ctx)
+		if err != nil {
+			return fmt.Errorf("%w: %w", ErrControllingFailure, err)
+		}
 	}
 
 	err = s.SaveContext(ctx)
@@ -132,43 +139,164 @@ func (s *Service) ChangeNodeContext(ctx context.Context, id string) (err error) 
 	return nil
 }
 
-func (s *Service) SaveContext(ctx context.Context) error {
-	err := s.uci.CommitContext(ctx)
-	if err != nil {
-		return fmt.Errorf("%w. %w", ErrFailedAccessing, err)
+type ShowFunc func(ctx context.Context, service *Service) ([]uci.Section, error)
+
+var (
+	ShowNode = func(name string) ShowFunc {
+		return func(ctx context.Context, service *Service) ([]uci.Section, error) {
+			if strings.TrimSpace(name) == "" {
+				return nil, fmt.Errorf("%w, unusable name", ErrInvalidInput)
+			}
+
+			poly, err := service.definition.look.ShowContext(ctx, name)
+			if err != nil {
+				return nil, fmt.Errorf("%w: %w", ErrDefiningFailure, err)
+			}
+
+			node := poly.Section()
+			if len(node) == 0 {
+				return nil, fmt.Errorf("%w, no node received", ErrEmptyResult)
+			}
+			if node[0].Type() != "nodes" {
+				return nil, fmt.Errorf("%w, not a node", ErrInvalidInput)
+			}
+
+			return node, nil
+		}
+	}
+	ShowNodeList ShowFunc = func(ctx context.Context, service *Service) ([]uci.Section, error) {
+		poly, err := service.definition.look.ShowContext(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrDefiningFailure, err)
+		}
+
+		nodes := poly.FilterByType("nodes")
+		if len(nodes) == 0 {
+			return nil, fmt.Errorf("%w, no nodes received", ErrEmptyResult)
+		}
+
+		return nodes, nil
+	}
+	ShowSubscription = func(name string) ShowFunc {
+		return func(ctx context.Context, service *Service) ([]uci.Section, error) {
+			if strings.TrimSpace(name) == "" {
+				return nil, fmt.Errorf("%w, unusable name", ErrInvalidInput)
+			}
+
+			poly, err := service.definition.look.ShowContext(ctx, name)
+			if err != nil {
+				return nil, fmt.Errorf("%w: %w", ErrDefiningFailure, err)
+			}
+
+			subscription := poly.Section()
+			if len(subscription) == 0 {
+				return nil, fmt.Errorf("%w, no subscription received", ErrEmptyResult)
+			}
+			if subscription[0].Type() != "subscribe_list" {
+				return nil, fmt.Errorf("%w, not a subscribtion", ErrInvalidInput)
+			}
+
+			return subscription, nil
+		}
+	}
+	ShowSubscriptionList ShowFunc = func(ctx context.Context, service *Service) ([]uci.Section, error) {
+		poly, err := service.definition.look.ShowContext(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrDefiningFailure, err)
+		}
+
+		subscriptions := poly.FilterByType("subscribe_list")
+		if len(subscriptions) == 0 {
+			return nil, fmt.Errorf("%w, no subscriptions received", ErrEmptyResult)
+		}
+
+		return subscriptions, nil
+	}
+)
+
+func (s *Service) ShowContext(ctx context.Context, option ShowFunc) ([]uci.Section, error) {
+	if option == nil {
+		return nil, fmt.Errorf("%w, unusable option", ErrInvalidInput)
 	}
 
-	err = s.initd.RestartContext(ctx)
-	if err != nil {
-		return fmt.Errorf("%w. %w", ErrFailedManaging, err)
-	}
-
-	return nil
+	return option(ctx, s)
 }
 
-func (s *Service) UndoContext(ctx context.Context) error {
-	err := s.uci.RevertContext(ctx)
-	if err != nil {
-		return fmt.Errorf("%w. %w", ErrFailedAccessing, err)
+type GetFunc func(ctx context.Context, service *Service) ([]string, error)
+
+var (
+	GetActiveNode GetFunc = func(ctx context.Context, service *Service) ([]string, error) {
+		name, err := service.definition.look.GetContext(ctx, []string{"@global[0]", "node"})
+		if err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrDefiningFailure, err)
+		}
+		if len(name) == 0 {
+			return nil, fmt.Errorf("%w, no active node received", ErrEmptyResult)
+		}
+
+		return name, nil
+	}
+)
+
+func (s *Service) GetContext(ctx context.Context, option GetFunc) ([]string, error) {
+	if option == nil {
+		return nil, fmt.Errorf("%w, unusable option", ErrInvalidInput)
 	}
 
-	return nil
+	return option(ctx, s)
 }
 
-func (s *Service) RunContext(ctx context.Context) error {
-	err := s.initd.StartContext(ctx)
-	if err != nil {
-		return fmt.Errorf("%w. %w", ErrFailedManaging, err)
+type SetFunc func(ctx context.Context, service *Service) (err error)
+
+var (
+	SetActiveNode = func(value string) SetFunc {
+		return func(ctx context.Context, service *Service) (err error) {
+			defer func() {
+				e := service.definition.stage.RevertContext(ctx, "@global[0]", "node")
+				if e != nil {
+					err = fmt.Errorf("%w after %w", e, err)
+				}
+			}()
+
+			if strings.TrimSpace(value) == "" {
+				return fmt.Errorf("%w, unusable value", ErrInvalidInput)
+			}
+
+			stype, err := service.definition.look.GetContext(ctx, []string{value})
+			if err != nil {
+				return fmt.Errorf("%w: %w", ErrDefiningFailure, err)
+			}
+			if len(stype) == 0 {
+				return fmt.Errorf("%w, no node type received", ErrEmptyResult)
+			}
+			if stype[0] != "nodes" {
+				return fmt.Errorf("%w, unusable name", ErrInvalidInput)
+			}
+
+			err = service.definition.change.SetContext(ctx, []string{"@global[0]", "node"}, value)
+			if err != nil {
+				return fmt.Errorf("%w: %w", ErrDefiningFailure, err)
+			}
+
+			err = service.definition.stage.CommitContext(ctx, "@global[0]", "node")
+			if err != nil {
+				return fmt.Errorf("%w: %w", ErrDefiningFailure, err)
+			}
+
+			err = service.control.cycle.RestartContext(ctx)
+			if err != nil {
+				return fmt.Errorf("%w: %w", ErrControllingFailure, err)
+			}
+
+			return nil
+		}
+	}
+)
+
+func (s *Service) SetContext(ctx context.Context, option SetFunc) error {
+	if option == nil {
+		return fmt.Errorf("%w, unusable option", ErrInvalidInput)
 	}
 
-	return nil
-}
-
-func (s *Service) ShutdownContext(ctx context.Context) error {
-	err := s.initd.StopContext(ctx)
-	if err != nil {
-		return fmt.Errorf("%w. %w", ErrFailedManaging, err)
-	}
-
-	return nil
+	return option(ctx, s)
 }
