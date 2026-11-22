@@ -17,6 +17,7 @@ var (
 )
 
 type Connector interface {
+	CloseContext(ctx context.Context) error
 	Route() []string
 	PrepareRemote(arguments []string) []string
 	ClearSymbols(value string) string
@@ -70,9 +71,13 @@ type Control struct {
 type Service struct {
 	definition Definition
 	control    Control
+
+	connection Connector
 }
 
-func New(target string, connection Connector) *Service {
+func New(connection Connector) *Service {
+	target := "passwall2"
+
 	uci := uci.New(target, connection)
 	initd := initd.New(target, connection)
 
@@ -87,7 +92,13 @@ func New(target string, connection Connector) *Service {
 			cycle: initd,
 			boot:  initd,
 		},
+
+		connection: connection,
 	}
+}
+
+func (s *Service) CloseContext(ctx context.Context) error {
+	return s.connection.CloseContext(ctx)
 }
 
 func (s *Service) StartContext(ctx context.Context) error {
@@ -188,7 +199,7 @@ var (
 				return nil, fmt.Errorf("%w, no subscription received", ErrEmptyResult)
 			}
 			if subscription[0].Type() != "subscribe_list" {
-				return nil, fmt.Errorf("%w, not a subscribtion", ErrInvalidInput)
+				return nil, fmt.Errorf("%w, not a subscription", ErrInvalidInput)
 			}
 
 			return subscription, nil
@@ -244,20 +255,13 @@ func (s *Service) GetContext(ctx context.Context, option GetFunc) ([]string, err
 type SetFunc func(ctx context.Context, service *Service) (err error)
 
 var (
-	SetActiveNode = func(value string) SetFunc {
+	SetActiveNode = func(name string) SetFunc {
 		return func(ctx context.Context, service *Service) (err error) {
-			defer func() {
-				e := service.definition.stage.RevertContext(ctx, "@global[0]", "node")
-				if e != nil {
-					err = fmt.Errorf("%w after %w", e, err)
-				}
-			}()
-
-			if strings.TrimSpace(value) == "" {
+			if strings.TrimSpace(name) == "" {
 				return fmt.Errorf("%w, unusable value", ErrInvalidInput)
 			}
 
-			stype, err := service.definition.look.GetContext(ctx, []string{value})
+			stype, err := service.definition.look.GetContext(ctx, []string{name})
 			if err != nil {
 				return fmt.Errorf("%w: %w", ErrDefiningFailure, err)
 			}
@@ -268,15 +272,57 @@ var (
 				return fmt.Errorf("%w, unusable name", ErrInvalidInput)
 			}
 
-			err = service.definition.change.SetContext(ctx, []string{"@global[0]", "node"}, value)
+			activeNode := []string{"@global[0]", "node"}
+
+			previous, err := service.definition.look.GetContext(ctx, activeNode)
+			if err != nil {
+				return fmt.Errorf("%w: %w", ErrDefiningFailure, err)
+			}
+			if len(previous) == 0 {
+				return fmt.Errorf("%w, no active node received", ErrEmptyResult)
+			}
+
+			committed := false
+
+			defer func() {
+				if err == nil {
+					return
+				}
+
+				if !committed {
+					if e := service.definition.stage.RevertContext(ctx, activeNode...); e != nil {
+						err = fmt.Errorf("%w after %w", e, err)
+					}
+
+					return
+				}
+
+				if e := service.definition.change.SetContext(ctx, activeNode, previous[0]); e != nil {
+					err = fmt.Errorf("%w after %w", e, err)
+
+					return
+				}
+				if e := service.definition.stage.CommitContext(ctx, activeNode...); e != nil {
+					err = fmt.Errorf("%w after %w", e, err)
+
+					return
+				}
+				if e := service.control.cycle.RestartContext(ctx); e != nil {
+					err = fmt.Errorf("%w after %w", e, err)
+				}
+			}()
+
+			err = service.definition.change.SetContext(ctx, activeNode, name)
 			if err != nil {
 				return fmt.Errorf("%w: %w", ErrDefiningFailure, err)
 			}
 
-			err = service.definition.stage.CommitContext(ctx, "@global[0]", "node")
+			err = service.definition.stage.CommitContext(ctx, activeNode...)
 			if err != nil {
 				return fmt.Errorf("%w: %w", ErrDefiningFailure, err)
 			}
+
+			committed = true
 
 			err = service.control.cycle.RestartContext(ctx)
 			if err != nil {

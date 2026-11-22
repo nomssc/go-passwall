@@ -12,58 +12,63 @@ import (
 	"errors"
 	"fmt"
 	"passwallswitch/internal/pkg/go-openwrt/uci"
-	"github.com/nomssc/go-passwall/internal/service"
+	"github.com/nomssc/go-passwall/tools/service"
+	"github.com/nomssc/go-passwall/tools/test"
+	"slices"
 	"strings"
 )
 
 var (
 	ErrInvalidInput      = errors.New("invalid input")
 	ErrProcessingFailure = errors.New("processing failure")
+	ErrMeasuringFailure  = errors.New("measuring failure")
 	ErrEmptyResult       = errors.New("empty result")
 )
 
 type Connector interface {
+	CloseContext(ctx context.Context) error
 	Route() []string
 	PrepareRemote(arguments []string) []string
 	ClearSymbols(value string) string
 	Delimit() string
 }
 
-type Definer interface {
-	ShowContext(ctx context.Context, component service.ShowFunc) ([]uci.Section, error)
+type Provider interface {
+	ShowContext(ctx context.Context, option service.ShowFunc) ([]uci.Section, error)
 	GetContext(ctx context.Context, option service.GetFunc) ([]string, error)
-	SetContext(ctx context.Context, value service.SetFunc) error
-}
-
-type Controller interface {
+	SetContext(ctx context.Context, option service.SetFunc) error
 	StartContext(ctx context.Context) error
 	StopContext(ctx context.Context) error
 	RestartContext(ctx context.Context) error
 	StartOnBootContext(ctx context.Context, value bool) error
 }
 
-type Service struct {
-	configuration Definer
-	lifecycle     Controller
+type Measurer interface {
+	MeasureLatencyContext(ctx context.Context, name ...string) ([]test.Result, error)
 }
 
 type Passwall struct {
-	service Service
+	service Provider
+	test    Measurer
+
+	connection Connector
 }
 
 func New(connection Connector) *Passwall {
-	s := service.New("passwall2", connection)
-
 	return &Passwall{
-		service: Service{
-			configuration: s,
-			lifecycle:     s,
-		},
+		service: service.New(connection),
+		test:    test.New(connection),
+
+		connection: connection,
 	}
 }
 
+func (p *Passwall) CloseContext(ctx context.Context) error {
+	return p.connection.CloseContext(ctx)
+}
+
 func (p *Passwall) StartContext(ctx context.Context) error {
-	err := p.service.lifecycle.StartContext(ctx)
+	err := p.service.StartContext(ctx)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrProcessingFailure, err)
 	}
@@ -72,7 +77,7 @@ func (p *Passwall) StartContext(ctx context.Context) error {
 }
 
 func (p *Passwall) StopContext(ctx context.Context) error {
-	err := p.service.lifecycle.StopContext(ctx)
+	err := p.service.StopContext(ctx)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrProcessingFailure, err)
 	}
@@ -81,7 +86,7 @@ func (p *Passwall) StopContext(ctx context.Context) error {
 }
 
 func (p *Passwall) RestartContext(ctx context.Context) error {
-	err := p.service.lifecycle.RestartContext(ctx)
+	err := p.service.RestartContext(ctx)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrProcessingFailure, err)
 	}
@@ -90,7 +95,7 @@ func (p *Passwall) RestartContext(ctx context.Context) error {
 }
 
 func (p *Passwall) StartOnBootContext(ctx context.Context, value bool) error {
-	err := p.service.lifecycle.StartOnBootContext(ctx, value)
+	err := p.service.StartOnBootContext(ctx, value)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrProcessingFailure, err)
 	}
@@ -101,11 +106,23 @@ func (p *Passwall) StartOnBootContext(ctx context.Context, value bool) error {
 func (p *Passwall) NodeContext(ctx context.Context, name ...string) ([]Node, error) {
 	switch len(name) {
 	case 0:
+		sections, err := p.service.ShowContext(ctx, service.ShowNodeList)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrProcessingFailure, err)
+		}
+
+		nodes := toNodes(sections)
+		if len(nodes) == 0 {
+			return nil, fmt.Errorf("%w, no nodes received", ErrEmptyResult)
+		}
+
+		return nodes, nil
+	case 1:
 		if strings.TrimSpace(name[0]) == "" {
 			return nil, fmt.Errorf("%w, unusable name", ErrInvalidInput)
 		}
 
-		section, err := p.service.configuration.ShowContext(ctx, service.ShowNode(name[0]))
+		section, err := p.service.ShowContext(ctx, service.ShowNode(name[0]))
 		if err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrProcessingFailure, err)
 		}
@@ -119,18 +136,6 @@ func (p *Passwall) NodeContext(ctx context.Context, name ...string) ([]Node, err
 		}
 
 		return []Node{node}, nil
-	case 1:
-		sections, err := p.service.configuration.ShowContext(ctx, service.ShowNodeList)
-		if err != nil {
-			return nil, fmt.Errorf("%w: %w", ErrProcessingFailure, err)
-		}
-
-		nodes := toNodes(sections)
-		if len(nodes) == 0 {
-			return nil, fmt.Errorf("%w, no nodes received", ErrEmptyResult)
-		}
-
-		return nodes, nil
 	default:
 		return nil, fmt.Errorf("%w, unusable name", ErrInvalidInput)
 	}
@@ -139,11 +144,23 @@ func (p *Passwall) NodeContext(ctx context.Context, name ...string) ([]Node, err
 func (p *Passwall) SubscriptionContext(ctx context.Context, name ...string) ([]Subscription, error) {
 	switch len(name) {
 	case 0:
+		sections, err := p.service.ShowContext(ctx, service.ShowSubscriptionList)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrProcessingFailure, err)
+		}
+
+		subscriptions := toSubscriptions(sections)
+		if len(subscriptions) == 0 {
+			return nil, fmt.Errorf("%w, no subscriptions received", ErrEmptyResult)
+		}
+
+		return subscriptions, nil
+	case 1:
 		if strings.TrimSpace(name[0]) == "" {
 			return nil, fmt.Errorf("%w, unusable name", ErrInvalidInput)
 		}
 
-		section, err := p.service.configuration.ShowContext(ctx, service.ShowSubscription(name[0]))
+		section, err := p.service.ShowContext(ctx, service.ShowSubscription(name[0]))
 		if err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrProcessingFailure, err)
 		}
@@ -157,51 +174,80 @@ func (p *Passwall) SubscriptionContext(ctx context.Context, name ...string) ([]S
 		}
 
 		return []Subscription{subscription}, nil
-	case 1:
-		sections, err := p.service.configuration.ShowContext(ctx, service.ShowNodeList)
-		if err != nil {
-			return nil, fmt.Errorf("%w: %w", ErrProcessingFailure, err)
-		}
-
-		subscriptions := toSubscriptions(sections)
-		if len(subscriptions) == 0 {
-			return nil, fmt.Errorf("%w, no subscriptions received", ErrEmptyResult)
-		}
-
-		return subscriptions, nil
 	default:
 		return nil, fmt.Errorf("%w, unusable name", ErrInvalidInput)
 	}
 }
 
-type QueryType int
+type Method int
 
 const (
-	QueryGet QueryType = iota
-	QuerySet
+	MethodGet Method = iota
+	MethodSet
 )
 
-func (s *Service) ActiveNodeContext(ctx context.Context, query QueryType, name ...string) (string, error) {
-	switch query {
-	case QueryGet:
-		name, err := s.configuration.GetContext(ctx, service.GetActiveNode)
+func (p *Passwall) ActiveNodeContext(ctx context.Context, method Method, name ...string) (string, error) {
+	switch method {
+	case MethodGet:
+		name, err := p.service.GetContext(ctx, service.GetActiveNode)
 		if err != nil {
 			return "", fmt.Errorf("%w: %w", ErrProcessingFailure, err)
 		}
 
 		return strings.Join(name, ""), nil
-	case QuerySet:
+	case MethodSet:
 		if len(name) == 0 || len(name) > 1 || strings.TrimSpace(name[0]) == "" {
 			return "", fmt.Errorf("%w, unusable name", ErrInvalidInput)
 		}
 
-		err := s.configuration.SetContext(ctx, service.SetActiveNode(name[0]))
+		err := p.service.SetContext(ctx, service.SetActiveNode(name[0]))
 		if err != nil {
 			return "", fmt.Errorf("%w: %w", ErrProcessingFailure, err)
 		}
 
 		return "", nil
 	default:
-		return "", fmt.Errorf("%w, unusable query", ErrInvalidInput)
+		return "", fmt.Errorf("%w, unusable method", ErrInvalidInput)
 	}
+}
+
+func (p *Passwall) MeasureLatencyContext(ctx context.Context, node ...Node) ([]Node, error) {
+	nodes := slices.Clone(node)
+	if len(nodes) == 0 {
+		return nil, fmt.Errorf("%w, unusable node", ErrInvalidInput)
+	}
+
+	seen := make(map[string]bool, len(nodes))
+	index := make(map[string]int, len(nodes))
+
+	names := make([]string, 0, len(nodes))
+
+	for i, nd := range nodes {
+		name := nd.Name()
+
+		if seen[name] {
+			return nil, fmt.Errorf("%w, unusable node", ErrInvalidInput)
+		}
+
+		seen[name] = true
+		index[name] = i
+
+		names = append(names, name)
+	}
+
+	results, err := p.test.MeasureLatencyContext(ctx, names...)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrMeasuringFailure, err)
+	}
+
+	for _, result := range results {
+		i, ok := index[result.Name()]
+		if !ok {
+			return nil, fmt.Errorf("%w, no measurements received", ErrEmptyResult)
+		}
+
+		nodes[i].latency = result
+	}
+
+	return nodes, nil
 }
