@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"passwallswitch/internal/pkg/go-openwrt/uci"
 	"github.com/nomssc/go-passwall/tools/service"
+	"github.com/nomssc/go-passwall/tools/subscription"
 	"github.com/nomssc/go-passwall/tools/test"
 	"slices"
 	"strings"
@@ -22,6 +23,7 @@ var (
 	ErrInvalidInput      = errors.New("invalid input")
 	ErrProcessingFailure = errors.New("processing failure")
 	ErrMeasuringFailure  = errors.New("measuring failure")
+	ErrUpdatingFailure   = errors.New("updating failure")
 	ErrEmptyResult       = errors.New("empty result")
 )
 
@@ -47,17 +49,23 @@ type Measurer interface {
 	MeasureLatencyContext(ctx context.Context, name ...string) ([]test.Result, error)
 }
 
+type Updater interface {
+	StartContext(ctx context.Context, target ...string) error
+}
+
 type Passwall struct {
-	service Provider
-	test    Measurer
+	service      Provider
+	test         Measurer
+	subscription Updater
 
 	connection Connector
 }
 
 func New(connection Connector) *Passwall {
 	return &Passwall{
-		service: service.New(connection),
-		test:    test.New(connection),
+		service:      service.New(connection),
+		test:         test.New(connection),
+		subscription: subscription.New(connection),
 
 		connection: connection,
 	}
@@ -186,8 +194,13 @@ const (
 	MethodSet
 )
 
-func (p *Passwall) ActiveNodeContext(ctx context.Context, method Method, name ...string) (string, error) {
-	switch method {
+type Query struct {
+	Method Method
+	Name   string
+}
+
+func (p *Passwall) ActiveNodeContext(ctx context.Context, query Query) (string, error) {
+	switch query.Method {
 	case MethodGet:
 		name, err := p.service.GetContext(ctx, service.GetActiveNode)
 		if err != nil {
@@ -196,11 +209,11 @@ func (p *Passwall) ActiveNodeContext(ctx context.Context, method Method, name ..
 
 		return strings.Join(name, ""), nil
 	case MethodSet:
-		if len(name) == 0 || len(name) > 1 || strings.TrimSpace(name[0]) == "" {
+		if strings.TrimSpace(query.Name) == "" {
 			return "", fmt.Errorf("%w, unusable name", ErrInvalidInput)
 		}
 
-		err := p.service.SetContext(ctx, service.SetActiveNode(name[0]))
+		err := p.service.SetContext(ctx, service.SetActiveNode(query.Name))
 		if err != nil {
 			return "", fmt.Errorf("%w: %w", ErrProcessingFailure, err)
 		}
@@ -250,4 +263,17 @@ func (p *Passwall) MeasureLatencyContext(ctx context.Context, node ...Node) ([]N
 	}
 
 	return nodes, nil
+}
+
+func (p *Passwall) SubscribeContext(ctx context.Context, name ...string) error {
+	if len(name) == 0 {
+		return fmt.Errorf("%w, unusable name", ErrInvalidInput)
+	}
+
+	err := p.subscription.StartContext(ctx, name...)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrUpdatingFailure, err)
+	}
+
+	return nil
 }
