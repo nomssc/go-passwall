@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"passwallswitch/internal/pkg/go-openwrt/tools/execution"
 	"passwallswitch/internal/pkg/go-openwrt/tools/validation"
-	"strings"
 )
 
 var (
@@ -41,16 +40,27 @@ func New(connection Connector) *Utility {
 }
 
 func (u *Utility) LatencyURLContext(ctx context.Context, target string) (string, error) {
-	if !validation.IsAlphanumeric(target) {
+	if !validation.IsValidSection(target) {
 		return "", fmt.Errorf("%w, unusable target", ErrInvalidInput)
 	}
 
-	request := u.buildRequest("url_test_node", target)
-	if len(request) == 0 {
+	credentials := u.connection.Route()
+
+	remote := u.connection.PrepareRemote([]string{
+		u.binary,
+		"url_test_node",
+		target,
+	})
+
+	command := make([]string, 0, len(credentials)+len(remote))
+	command = append(command, credentials...)
+	command = append(command, remote...)
+
+	if len(command) < 2 {
 		return "", fmt.Errorf("%w, some parts are missing", ErrWrongQuery)
 	}
 
-	out, err := u.execution.RunContext(ctx, request[0], request[1:]...)
+	out, err := u.execution.RunContext(ctx, command[0], command[1:]...)
 	if err != nil {
 		switch {
 		case errors.Is(err, execution.ErrInvalidInput) || errors.Is(err, execution.ErrConnectionImpossible):
@@ -61,31 +71,4 @@ func (u *Utility) LatencyURLContext(ctx context.Context, target string) (string,
 	}
 
 	return out, nil
-}
-
-func (u *Utility) buildRequest(strategy, target string) []string {
-	if strings.TrimSpace(strategy) == "" || strings.TrimSpace(target) == "" {
-		return nil
-	}
-
-	credentials := u.connection.Route()
-	if credentials == nil {
-		return nil
-	}
-
-	remote := u.connection.PrepareRemote([]string{
-		u.binary,
-		strategy,
-		target,
-	})
-
-	query := make([]string, 0, len(credentials)+len(remote))
-	query = append(query, credentials...)
-	query = append(query, remote...)
-
-	if len(query) < 2 {
-		return nil
-	}
-
-	return query
 }

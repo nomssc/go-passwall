@@ -1,28 +1,20 @@
 package gopasswall
 
 import (
-	"passwallswitch/internal/pkg/go-openwrt/uci"
+	"github.com/nomssc/go-passwall/tools/service"
 	"strings"
 )
 
-func toNode(section uci.Section) Node {
-	if section.Type() != "nodes" || strings.TrimSpace(section.Name()) == "" {
-		return Node{}
+func toNodes(entries []service.Entry) ([]Node, bool) {
+	if len(entries) == 0 {
+		return nil, false
 	}
 
-	return Node{data: section}
-}
+	nodes := make([]Node, 0, len(entries))
 
-func toNodes(sections []uci.Section) []Node {
-	if len(sections) == 0 {
-		return nil
-	}
-
-	nodes := make([]Node, 0, len(sections))
-
-	for _, section := range sections {
-		node := toNode(section)
-		if node.Name() == "" {
+	for _, entry := range entries {
+		node, ok := toNode(entry)
+		if !ok {
 			continue
 		}
 
@@ -30,30 +22,30 @@ func toNodes(sections []uci.Section) []Node {
 	}
 
 	if len(nodes) == 0 {
-		return nil
+		return nil, false
 	}
 
-	return nodes
+	return nodes, true
 }
 
-func toSubscription(section uci.Section) Subscription {
-	if section.Type() != "subscribe_list" || strings.TrimSpace(section.Name()) == "" {
-		return Subscription{}
+func toNode(entry service.Entry) (Node, bool) {
+	if entry.Type() != "nodes" || strings.TrimSpace(entry.Name()) == "" {
+		return Node{}, false
 	}
 
-	return Subscription{data: section}
+	return Node{data: entry}, true
 }
 
-func toSubscriptions(sections []uci.Section) []Subscription {
-	if len(sections) == 0 {
-		return nil
+func toSubscriptions(entries []service.Entry) ([]Subscription, bool) {
+	if len(entries) == 0 {
+		return nil, false
 	}
 
-	subscriptions := make([]Subscription, 0, len(sections))
+	subscriptions := make([]Subscription, 0, len(entries))
 
-	for _, section := range sections {
-		subscription := toSubscription(section)
-		if subscription.Name() == "" {
+	for _, entry := range entries {
+		subscription, ok := toSubscription(entry)
+		if !ok {
 			continue
 		}
 
@@ -61,8 +53,16 @@ func toSubscriptions(sections []uci.Section) []Subscription {
 	}
 
 	if len(subscriptions) == 0 {
-		return nil
+		return nil, false
 	}
 
-	return subscriptions
+	return subscriptions, true
+}
+
+func toSubscription(entry service.Entry) (Subscription, bool) {
+	if entry.Type() != "subscribe_list" || strings.TrimSpace(entry.Name()) == "" {
+		return Subscription{}, false
+	}
+
+	return Subscription{data: entry}, true
 }

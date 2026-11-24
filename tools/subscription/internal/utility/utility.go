@@ -53,12 +53,24 @@ func (u *Utility) StartContext(ctx context.Context, target ...string) error {
 		}
 	}
 
-	request := u.buildRequest("start", target...)
-	if len(request) == 0 {
+	credentials := u.connection.Route()
+
+	remote := u.connection.PrepareRemote([]string{
+		u.agent,
+		u.binary,
+		"start",
+		strings.Join(target, ","),
+	})
+
+	command := make([]string, 0, len(credentials)+len(remote))
+	command = append(command, credentials...)
+	command = append(command, remote...)
+
+	if len(command) < 2 {
 		return fmt.Errorf("%w, some parts are missing", ErrWrongQuery)
 	}
 
-	_, err := u.execution.RunContext(ctx, request[0], request[1:]...)
+	_, err := u.execution.RunContext(ctx, command[0], command[1:]...)
 	if err != nil {
 		switch {
 		case errors.Is(err, execution.ErrInvalidInput) || errors.Is(err, execution.ErrConnectionImpossible):
@@ -69,32 +81,4 @@ func (u *Utility) StartContext(ctx context.Context, target ...string) error {
 	}
 
 	return nil
-}
-
-func (u *Utility) buildRequest(action string, target ...string) []string {
-	if strings.TrimSpace(action) == "" || len(target) == 0 {
-		return nil
-	}
-
-	credentials := u.connection.Route()
-	if credentials == nil {
-		return nil
-	}
-
-	remote := u.connection.PrepareRemote([]string{
-		u.agent,
-		u.binary,
-		action,
-		strings.Join(target, ","),
-	})
-
-	query := make([]string, 0, len(credentials)+len(remote))
-	query = append(query, credentials...)
-	query = append(query, remote...)
-
-	if len(query) < 2 {
-		return nil
-	}
-
-	return query
 }

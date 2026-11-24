@@ -26,14 +26,32 @@ type Measurer interface {
 	LatencyURLContext(ctx context.Context, target string) (string, error)
 }
 
+type Config struct {
+	ConcurrencyLimit uint
+}
+
 type Test struct {
+	limit uint
+
 	utility Measurer
 
 	connection Connector
 }
 
-func New(connection Connector) *Test {
+func New(connection Connector, config ...Config) *Test {
+	var limit uint
+
+	limit = 5
+
+	if len(config) == 1 {
+		if config[0].ConcurrencyLimit != 0 {
+			limit = config[0].ConcurrencyLimit
+		}
+	}
+
 	return &Test{
+		limit: limit,
+
 		utility: utility.New(connection),
 
 		connection: connection,
@@ -51,11 +69,15 @@ type resultStore struct {
 
 func (r *resultStore) Add(result Result) {
 	r.m.Lock()
+	defer r.m.Unlock()
+
 	r.data = append(r.data, result)
-	r.m.Unlock()
 }
 
 func (r *resultStore) Result() []Result {
+	r.m.Lock()
+	defer r.m.Unlock()
+
 	return slices.Clone(r.data)
 }
 
@@ -70,12 +92,15 @@ func (t *Test) MeasureLatencyContext(ctx context.Context, name ...string) ([]Res
 	}
 
 	var wg sync.WaitGroup
+	limiter := make(chan struct{}, t.limit)
 
 	for _, n := range name {
 		wg.Add(1)
+		limiter <- struct{}{}
 
 		go func() {
 			defer wg.Done()
+			defer func() { <-limiter }()
 
 			result := Result{name: n}
 
@@ -94,20 +119,18 @@ func (t *Test) MeasureLatencyContext(ctx context.Context, name ...string) ([]Res
 				return
 			}
 
-			code, latency := toLatency(raw)
-			if code != 200 && code != 204 {
-				switch code {
-				case -1:
-					result.err = fmt.Errorf("%w, no latency received", ErrEmptyResult)
-				case 0:
-					result.err = fmt.Errorf("%w, timed out", ErrEmptyResult)
-				default:
-					result.err = fmt.Errorf("%w, unexpected failure", ErrEmptyResult)
+			code, latency, ok := toLatency(raw)
+			if !ok {
+				result.err = fmt.Errorf("%w, no latency received", ErrEmptyResult)
+			} else {
+				if code != 200 && code != 204 {
+					switch code {
+					case 0:
+						result.err = fmt.Errorf("%w, timed out", ErrEmptyResult)
+					default:
+						result.err = fmt.Errorf("%w, unexpected failure", ErrEmptyResult)
+					}
 				}
-
-				store.Add(result)
-
-				return
 			}
 
 			result.latency = latency

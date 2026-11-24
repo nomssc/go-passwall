@@ -1,13 +1,13 @@
 package gopasswall
 
 import (
-	"passwallswitch/internal/pkg/go-openwrt/uci"
+	"github.com/nomssc/go-passwall/tools/service"
 	"github.com/nomssc/go-passwall/tools/test"
 	"time"
 )
 
 type Node struct {
-	data    uci.Section
+	data    service.Entry
 	latency test.Result
 }
 
@@ -24,7 +24,7 @@ func (n Node) Error() error {
 }
 
 type Subscription struct {
-	data uci.Section
+	data service.Entry
 }
 
 func (s Subscription) Name() string {
