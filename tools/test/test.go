@@ -1,144 +1,257 @@
+//   __            __
+//  / /_ ___  ___ / /_
+// / __// -_)(_-</ __/
+// \__/ \__//___/\__/
+//
+
 package test
 
 import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/nomssc/go-passwall/tools/test/internal/utility"
+	"passwallswitch/internal/pkg/go-openwrt/tools/connection"
+	"github.com/nomssc/go-passwall/tools/test/internal/invocation"
 	"slices"
 	"strings"
 	"sync"
 )
 
 var (
-	ErrInvalidInput     = errors.New("invalid input")
-	ErrMeasuringFailure = errors.New("measuring failure")
-	ErrEmptyResult      = errors.New("empty result")
+	ErrNotInitialized = errors.New("test: not initialized")
+
+	ErrInvalidArgument = errors.New("test: invalid argument")
+	ErrMalformedID     = errors.New("malformed id")
+
+	ErrBrokenCommand = errors.New("test: broken command")
+
+	ErrTimedOut = errors.New("test: timed out")
+
+	ErrNotInstalled          = errors.New("test: not installed")
+	ErrConnectionUnavailable = errors.New("test: connection unavailable")
+
+	ErrCantConvert = errors.New("test: can't convert")
 )
 
+type Invoker interface {
+	ProcessContext(ctx context.Context, command string, arguments ...string) (string, int, error)
+}
+
 type Connector interface {
-	CloseContext(ctx context.Context) error
+	Close() error
 	Route() []string
 	PrepareRemote(arguments []string) []string
 }
 
-type Measurer interface {
-	LatencyURLContext(ctx context.Context, target string) (string, error)
+type ConnectionDefault struct {
+	*connection.ConnectionDefault
+}
+
+func NewConnectionDefault() *ConnectionDefault {
+	return &ConnectionDefault{connection.NewConnectionDefault()}
+}
+
+type ConnectionSSH struct {
+	*connection.ConnectionSSH
+}
+
+func NewConnectionSSH(user, address string, port int, key string) *ConnectionSSH {
+	return &ConnectionSSH{connection.NewConnectionSSH(user, address, port, key)}
 }
 
 type Config struct {
-	ConcurrencyLimit uint
+	ConcurrencyLimit int
 }
 
 type Test struct {
-	limit uint
+	limit int
 
-	utility Measurer
+	invocation Invoker
 
 	connection Connector
+
+	script    string
+	authentic bool
 }
 
-func New(connection Connector, config ...Config) *Test {
-	var limit uint
+func Open(connection Connector, config ...Config) *Test {
+	test := &Test{
+		limit: 5,
 
-	limit = 5
+		invocation: invocation.New(),
 
-	if len(config) == 1 {
-		if config[0].ConcurrencyLimit != 0 {
-			limit = config[0].ConcurrencyLimit
+		connection: connection,
+
+		script:    "/usr/share/passwall2/test.sh",
+		authentic: true,
+	}
+
+	if len(config) > 0 {
+		if config[0].ConcurrencyLimit > 0 {
+			test.limit = config[0].ConcurrencyLimit
 		}
 	}
 
-	return &Test{
-		limit: limit,
+	return test
+}
 
-		utility: utility.New(connection),
+func (t *Test) Close() error {
+	if !t.authentic {
+		return ErrNotInitialized
+	}
 
-		connection: connection,
+	return t.connection.Close()
+}
+
+func (t *Test) PingURLContext(ctx context.Context, id ...string) (<-chan State, error) {
+	if !t.authentic {
+		return nil, ErrNotInitialized
+	}
+
+	if len(id) == 0 {
+		return nil, fmt.Errorf("%w, %w", ErrInvalidArgument, ErrMalformedID)
+	}
+
+	for _, i := range id {
+		if strings.TrimSpace(i) == "" {
+			return nil, fmt.Errorf("%w, %w", ErrInvalidArgument, ErrMalformedID)
+		}
+	}
+
+	strategy := "url_test_node"
+
+	switch len(id) {
+	case 1:
+		return t.pingSingleContext(ctx, strategy, id[0])
+	default:
+		return t.pingMultipleContext(ctx, strategy, id...)
 	}
 }
 
-func (t *Test) CloseContext(ctx context.Context) error {
-	return t.connection.CloseContext(ctx)
-}
+func (t *Test) pingSingleContext(ctx context.Context, strategy, id string) (<-chan State, error) {
+	credentials := t.connection.Route()
 
-type resultStore struct {
-	data []Result
-	m    sync.Mutex
-}
+	remote := t.connection.PrepareRemote([]string{
+		t.script,
+		strategy,
+		id,
+	})
 
-func (r *resultStore) Add(result Result) {
-	r.m.Lock()
-	defer r.m.Unlock()
+	command := make([]string, 0, len(credentials)+len(remote))
+	command = append(command, credentials...)
+	command = append(command, remote...)
 
-	r.data = append(r.data, result)
-}
-
-func (r *resultStore) Result() []Result {
-	r.m.Lock()
-	defer r.m.Unlock()
-
-	return slices.Clone(r.data)
-}
-
-func (t *Test) MeasureLatencyContext(ctx context.Context, name ...string) ([]Result, error) {
-	if len(name) == 0 {
-		return nil, fmt.Errorf("%w, unusable name", ErrInvalidInput)
+	if len(command) < 2 {
+		return nil, ErrBrokenCommand
 	}
 
-	store := resultStore{
-		data: make([]Result, 0, len(name)),
-		m:    sync.Mutex{},
+	out := make(chan State, 1)
+
+	go func() {
+		defer close(out)
+
+		out <- t.measureContext(ctx, command, id)
+	}()
+
+	return out, nil
+}
+
+func (t *Test) pingMultipleContext(ctx context.Context, strategy string, ids ...string) (<-chan State, error) {
+	credentials := t.connection.Route()
+
+	remote := t.connection.PrepareRemote([]string{
+		t.script,
+		strategy,
+	})
+
+	command := make([]string, 0, len(credentials)+len(remote)+1)
+	command = append(command, credentials...)
+	command = append(command, remote...)
+
+	if len(command) < 2 {
+		return nil, ErrBrokenCommand
 	}
 
-	var wg sync.WaitGroup
-	limiter := make(chan struct{}, t.limit)
+	out := make(chan State, len(ids))
 
-	for _, n := range name {
-		wg.Add(1)
-		limiter <- struct{}{}
+	go func() {
+		defer close(out)
 
-		go func() {
-			defer wg.Done()
-			defer func() { <-limiter }()
+		var wg sync.WaitGroup
 
-			result := Result{name: n}
+		rl := make(chan struct{}, t.limit)
 
-			if strings.TrimSpace(n) == "" {
-				result.err = fmt.Errorf("%w, unusable target", ErrInvalidInput)
-				store.Add(result)
+		for _, id := range ids {
+			wg.Add(1)
 
-				return
-			}
+			go func() {
+				defer wg.Done()
 
-			raw, err := t.utility.LatencyURLContext(ctx, n)
-			if err != nil {
-				result.err = fmt.Errorf("%w: %w", ErrMeasuringFailure, err)
-				store.Add(result)
+				command := slices.Clone(command)
+				command = append(command, t.connection.PrepareRemote([]string{id})...)
 
-				return
-			}
-
-			code, latency, ok := toLatency(raw)
-			if !ok {
-				result.err = fmt.Errorf("%w, no latency received", ErrEmptyResult)
-			} else {
-				if code != 200 && code != 204 {
-					switch code {
-					case 0:
-						result.err = fmt.Errorf("%w, timed out", ErrEmptyResult)
-					default:
-						result.err = fmt.Errorf("%w, unexpected failure", ErrEmptyResult)
-					}
+				select {
+				case <-ctx.Done():
+					return
+				case rl <- struct{}{}:
 				}
-			}
 
-			result.latency = latency
-			store.Add(result)
-		}()
+				defer func() { <-rl }()
+
+				out <- t.measureContext(ctx, command, id)
+			}()
+		}
+
+		wg.Wait()
+	}()
+
+	return out, nil
+}
+
+func (t *Test) measureContext(ctx context.Context, command []string, id string) State {
+	raw, code, err := t.invocation.ProcessContext(ctx, command[0], command[1:]...)
+	if err != nil {
+		state := State{
+			proxy: id,
+
+			status: StatusFailure,
+		}
+
+		switch code {
+		case 127:
+			state.error = ErrNotInstalled
+
+			return state
+		case 255:
+			state.error = ErrConnectionUnavailable
+
+			return state
+		}
+
+		state.error = fmt.Errorf("test: %w", err)
+
+		return state
 	}
 
-	wg.Wait()
+	state, ok := toState(raw)
+	if !ok {
+		return State{
+			proxy: id,
 
-	return store.Result(), nil
+			status: StatusFailure,
+			error:  ErrCantConvert,
+		}
+	}
+
+	state.proxy = id
+
+	switch state.code {
+	case 200, 204:
+		state.status = StatusOK
+	default:
+		state.status = StatusFailure
+		state.error = ErrTimedOut
+	}
+
+	return state
 }

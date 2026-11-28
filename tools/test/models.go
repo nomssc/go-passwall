@@ -1,21 +1,41 @@
 package test
 
-import "time"
+import (
+	"time"
+)
 
-type Result struct {
-	name    string
-	latency time.Duration
-	err     error
+const (
+	StatusOK int = iota
+	StatusFailure
+)
+
+type State struct {
+	proxy string
+
+	status int
+	error  error
+
+	delay time.Duration
+	code  int
 }
 
-func (r Result) Name() string {
-	return r.name
+func (s State) Proxy() string {
+	return s.proxy
 }
 
-func (r Result) Latency() time.Duration {
-	return r.latency
+func (s State) Status() int {
+	return s.status
 }
 
-func (r Result) Error() error {
-	return r.err
+func (s State) Error() error {
+
+	return s.error
+}
+
+func (s State) Delay() time.Duration {
+	return s.delay
+}
+
+func (s State) Code() int {
+	return s.code
 }

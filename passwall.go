@@ -1,390 +1,361 @@
-//                                               ____
-//   ___ ____  _______  ___ ____ ____    _____ _/ / /
-//  / _ `/ _ \/___/ _ \/ _ `(_-<(_-< |/|/ / _ `/ / /
-//  \_, /\___/   / .__/\_,_/___/___/__,__/\_,_/_/_/
-// /___/        /_/
-//
-
 package gopasswall
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"passwallswitch/internal/pkg/go-openwrt/tools/connection"
 	"github.com/nomssc/go-passwall/tools/service"
 	"github.com/nomssc/go-passwall/tools/subscription"
 	"github.com/nomssc/go-passwall/tools/test"
-	"slices"
-	"strings"
 )
 
 var (
-	ErrInvalidInput      = errors.New("invalid input")
-	ErrProcessingFailure = errors.New("processing failure")
-	ErrMeasuringFailure  = errors.New("measuring failure")
-	ErrUpdatingFailure   = errors.New("updating failure")
-	ErrMalformedResult   = errors.New("malformed result")
-	ErrEmptyResult       = errors.New("empty result")
+	ErrNotInitialized = errors.New("passwall: not initialized")
+
+	ErrInvalidArgument       = errors.New("passwall: invalid argument")
+	ErrMalformedNode         = errors.New("malformed node")
+	ErrMalformedSubscription = errors.New("malformed subscription")
 )
 
+var (
+	ErrOutOfMemory      = service.ErrOutOfMemory
+	ErrBadSyntax        = service.ErrBadSyntax
+	ErrPermissionDenied = service.ErrPermissionDenied
+	ErrDamagedFile      = service.ErrDamagedFile
+	ErrNotFound         = service.ErrNotFound
+)
+
+var (
+	ErrTimedOut = test.ErrTimedOut
+)
+
+type Operator interface {
+	LeadNodeContext(ctx context.Context) (service.Node, error)
+	ChangeLeadNodeContext(ctx context.Context, next service.Node) (err error)
+	AllNodesContext(ctx context.Context) (service.NodeList, error)
+	AllSubscriptionsContext(ctx context.Context) (service.SubscriptionList, error)
+	StartContext(ctx context.Context) error
+	StopContext(ctx context.Context) error
+	RestartContext(ctx context.Context) error
+	EnableContext(ctx context.Context) error
+	DisableContext(ctx context.Context) error
+}
+
+type Measurer interface {
+	PingURLContext(ctx context.Context, proxy ...string) (<-chan test.State, error)
+}
+
+type Updater interface {
+	RefreshContext(ctx context.Context, id ...string) (<-chan subscription.Result, error)
+}
+
 type Connector interface {
-	CloseContext(ctx context.Context) error
+	Close() error
 	Route() []string
 	PrepareRemote(arguments []string) []string
 	ClearSymbols(value string) string
 	Delimit() string
 }
 
-type Provider interface {
-	StartContext(ctx context.Context) error
-	StopContext(ctx context.Context) error
-	RestartContext(ctx context.Context) error
-	EnableContext(ctx context.Context) error
-	DisableContext(ctx context.Context) error
-
-	ShowContext(ctx context.Context, preset service.ShowPreset) ([]service.Entry, error)
-	GetContext(ctx context.Context, preset service.GetPreset) ([]string, error)
-	SetContext(ctx context.Context, preset service.SetPreset) error
+type ConnectionDefault struct {
+	*connection.ConnectionDefault
 }
 
-type Measurer interface {
-	MeasureLatencyContext(ctx context.Context, name ...string) ([]test.Result, error)
+func NewConnectionDefault() *ConnectionDefault {
+	return &ConnectionDefault{connection.NewConnectionDefault()}
 }
 
-type Updater interface {
-	StartContext(ctx context.Context, target ...string) error
+type ConnectionSSH struct {
+	*connection.ConnectionSSH
+}
+
+func NewConnectionSSH(user, address string, port int, key string) *ConnectionSSH {
+	return &ConnectionSSH{connection.NewConnectionSSH(user, address, port, key)}
 }
 
 type Config struct {
-	ConcurrencyLimit uint
+	ConcurrencyLimit int
 }
 
 type Passwall struct {
-	service      Provider
+	service      Operator
 	test         Measurer
 	subscription Updater
 
 	connection Connector
+
+	authentic bool
 }
 
-func New(connection Connector, config ...Config) *Passwall {
-	var limit uint
+func Open(connection Connector, config ...Config) *Passwall {
+	var c Config
 
-	limit = 5
-
-	if len(config) == 1 {
-		if config[0].ConcurrencyLimit != 0 {
-			limit = config[0].ConcurrencyLimit
-		}
+	if len(config) > 0 {
+		c = config[0]
 	}
 
 	return &Passwall{
-		service:      service.New(connection),
-		test:         test.New(connection, test.Config{ConcurrencyLimit: limit}),
-		subscription: subscription.New(connection),
+		service:      service.Open(connection),
+		test:         test.Open(connection, test.Config{ConcurrencyLimit: c.ConcurrencyLimit}),
+		subscription: subscription.Open(connection, subscription.Config{ConcurrencyLimit: c.ConcurrencyLimit}),
 
 		connection: connection,
+
+		authentic: true,
 	}
 }
 
-func (p *Passwall) CloseContext(ctx context.Context) error {
-	return p.connection.CloseContext(ctx)
+func (p *Passwall) Close() error {
+	if !p.authentic {
+		return ErrNotInitialized
+	}
+
+	return p.connection.Close()
 }
 
-type ManageAction int
+func (p *Passwall) LeadNodeContext(ctx context.Context) (Node, error) {
+	if !p.authentic {
+		return Node{}, ErrNotInitialized
+	}
 
-const (
-	ActionStart ManageAction = iota
-	ActionStop
-	ActionRestart
-)
+	node, err := p.service.LeadNodeContext(ctx)
+	if err != nil {
+		return Node{}, err
+	}
 
-func (p *Passwall) ManageContext(ctx context.Context, action ManageAction) error {
-	switch action {
-	case ActionStart:
-		err := p.service.StartContext(ctx)
-		if err != nil {
-			return fmt.Errorf("%w: %w", ErrProcessingFailure, err)
-		}
-
-		return nil
-	case ActionStop:
-		err := p.service.StopContext(ctx)
-		if err != nil {
-			return fmt.Errorf("%w: %w", ErrProcessingFailure, err)
-		}
-
-		return nil
-	case ActionRestart:
-		err := p.service.RestartContext(ctx)
-		if err != nil {
-			return fmt.Errorf("%w: %w", ErrProcessingFailure, err)
-		}
-
-		return nil
+	switch node.ID() {
+	case PresetNodeDirect.id:
+		return PresetNodeDirect, nil
 	default:
-		return fmt.Errorf("%w, unusable action", ErrInvalidInput)
+		return toNode(node), nil
 	}
 }
 
-func (p *Passwall) EnableStartOnBootContext(ctx context.Context, value bool) error {
-	switch value {
+func (p *Passwall) ChangeLeadNodeContext(ctx context.Context, next Node) error {
+	if !p.authentic {
+		return ErrNotInitialized
+	}
+
+	if !next.authentic {
+		return fmt.Errorf("%w, %w", ErrInvalidArgument, ErrMalformedNode)
+	}
+
+	err := p.service.ChangeLeadNodeContext(ctx, next.data)
+	if err != nil {
+		return err
+	}
+
+	return nil
+}
+
+func (p *Passwall) AllNodesContext(ctx context.Context) (NodeList, error) {
+	if !p.authentic {
+		return NodeList{}, ErrNotInitialized
+	}
+
+	nodes, err := p.service.AllNodesContext(ctx)
+	if err != nil {
+		return NodeList{}, err
+	}
+
+	return toNodeList(nodes), nil
+}
+
+func (p *Passwall) AllSubscriptionsContext(ctx context.Context) (SubscriptionList, error) {
+	if !p.authentic {
+		return SubscriptionList{}, ErrNotInitialized
+	}
+
+	subscriptions, err := p.service.AllSubscriptionsContext(ctx)
+	if err != nil {
+		return SubscriptionList{}, err
+	}
+
+	return toSubscriptionList(subscriptions), nil
+}
+
+func (p *Passwall) PingContext(ctx context.Context, node ...Node) (<-chan Node, error) {
+	if !p.authentic {
+		return nil, ErrNotInitialized
+	}
+
+	if len(node) == 0 {
+		return nil, fmt.Errorf("%w, %w", ErrInvalidArgument, ErrMalformedNode)
+	}
+
+	ids := make([]string, 0, len(node))
+	mem := make(map[string]Node, len(node))
+
+	for _, n := range node {
+		if !n.authentic {
+			return nil, fmt.Errorf("%w, %w", ErrInvalidArgument, ErrMalformedNode)
+		}
+
+		id := n.ID()
+
+		ids = append(ids, id)
+		mem[id] = n
+	}
+
+	states, err := p.test.PingURLContext(ctx, ids...)
+	if err != nil {
+		return nil, err
+	}
+	if states == nil {
+		return nil, fmt.Errorf("passwall: states channel is unusable")
+	}
+
+	out := make(chan Node, len(node))
+
+	go func() {
+		defer close(out)
+
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case state, ok := <-states:
+				if !ok {
+					return
+				}
+
+				node, ok := mem[state.Proxy()]
+				if !ok {
+					continue
+				}
+
+				select {
+				case out <- toState(node, state):
+				case <-ctx.Done():
+					return
+				}
+			}
+		}
+	}()
+
+	return out, nil
+}
+
+func (p *Passwall) RefreshContext(ctx context.Context, subscription ...Subscription) (<-chan Subscription, error) {
+	if !p.authentic {
+		return nil, ErrNotInitialized
+	}
+
+	if len(subscription) == 0 {
+		return nil, fmt.Errorf("%w, %w", ErrInvalidArgument, ErrMalformedSubscription)
+	}
+
+	ids := make([]string, 0, len(subscription))
+	mem := make(map[string]Subscription, len(subscription))
+
+	for _, s := range subscription {
+		if !s.authentic {
+			return nil, fmt.Errorf("%w, %w", ErrInvalidArgument, ErrMalformedSubscription)
+		}
+
+		id := s.ID()
+
+		ids = append(ids, id)
+		mem[id] = s
+	}
+
+	results, err := p.subscription.RefreshContext(ctx, ids...)
+	if err != nil {
+		return nil, err
+	}
+	if results == nil {
+		return nil, fmt.Errorf("passwall: states channel is unusable")
+	}
+
+	out := make(chan Subscription, len(subscription))
+
+	go func() {
+		defer close(out)
+
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case result, ok := <-results:
+				if !ok {
+					return
+				}
+
+				subscription, ok := mem[result.Subscription()]
+				if !ok {
+					continue
+				}
+
+				select {
+				case out <- toResult(subscription, result):
+				case <-ctx.Done():
+					return
+				}
+			}
+		}
+	}()
+
+	return out, nil
+}
+
+func (p *Passwall) ToggleRunOnStartupContext(ctx context.Context, on bool) error {
+	if !p.authentic {
+		return ErrNotInitialized
+	}
+
+	switch on {
 	case true:
 		err := p.service.EnableContext(ctx)
 		if err != nil {
-			return fmt.Errorf("%w: %w", ErrProcessingFailure, err)
+			return err
 		}
-	case false:
+
+		return nil
+	default:
 		err := p.service.DisableContext(ctx)
 		if err != nil {
-			return fmt.Errorf("%w: %w", ErrProcessingFailure, err)
+			return err
 		}
+
+		return nil
+	}
+}
+
+func (p *Passwall) StartContext(ctx context.Context) error {
+	if !p.authentic {
+		return ErrNotInitialized
+	}
+
+	err := p.service.StartContext(ctx)
+	if err != nil {
+		return err
 	}
 
 	return nil
 }
 
-type DataType string
+func (p *Passwall) StopContext(ctx context.Context) error {
+	if !p.authentic {
+		return ErrNotInitialized
+	}
 
-var (
-	typeNode         DataType = "nodes"
-	typeSubscription DataType = "subscribe_list"
-)
-
-func (p *Passwall) FindActiveNodeContext(ctx context.Context) (string, error) {
-	value, err := p.service.GetContext(ctx, service.PresetGetActiveNode)
+	err := p.service.StopContext(ctx)
 	if err != nil {
-		return "", fmt.Errorf("%w: %w", ErrProcessingFailure, err)
-	}
-
-	name := strings.Join(value, "")
-
-	if strings.TrimSpace(name) == "" {
-		return "", fmt.Errorf("%w, no active node received", ErrEmptyResult)
-	}
-
-	return name, nil
-}
-
-type ViewPreset struct {
-	MeasureLatency bool
-	Resubscribe    bool
-
-	tt    DataType
-	value string
-}
-
-var (
-	PresetNodes = func(name ...string) ViewPreset {
-		var value string
-
-		if len(name) > 0 {
-			value = name[0]
-		}
-
-		return ViewPreset{
-			tt:    typeNode,
-			value: value,
-		}
-	}
-	PresetSubscriptions = func(name ...string) ViewPreset {
-		var value string
-
-		if len(name) > 0 {
-			value = name[0]
-		}
-
-		return ViewPreset{
-			tt:    typeSubscription,
-			value: value,
-		}
-	}
-)
-
-func (p *Passwall) ViewContext(ctx context.Context, preset ViewPreset) (any, error) {
-	switch preset.tt {
-	case typeNode:
-		result, err := p.collectInfoContext(ctx, preset.tt, preset.value)
-		if err != nil {
-			return nil, err
-		}
-
-		nodes, ok := result.([]Node)
-		if !ok {
-			return nil, fmt.Errorf("%w, broken result structure", ErrMalformedResult)
-		}
-
-		if preset.MeasureLatency {
-			nodes, err = p.measureLatencyContext(ctx, nodes...)
-			if err != nil {
-				return nil, err
-			}
-		}
-
-		return nodes, nil
-	case typeSubscription:
-		result, err := p.collectInfoContext(ctx, preset.tt, preset.value)
-		if err != nil {
-			return nil, err
-		}
-
-		subscriptions, ok := result.([]Subscription)
-		if !ok {
-			return nil, fmt.Errorf("%w, broken result structure", ErrMalformedResult)
-		}
-
-		if preset.Resubscribe {
-			err = p.resubscribeContext(ctx, subscriptions...)
-			if err != nil {
-				return nil, err
-			}
-		}
-
-		return subscriptions, nil
-	default:
-		return nil, fmt.Errorf("%w, unusable preset", ErrInvalidInput)
-	}
-}
-
-func (p *Passwall) collectInfoContext(ctx context.Context, tt DataType, name string) (any, error) {
-	switch tt {
-	case typeNode:
-		switch strings.TrimSpace(name) {
-		case "":
-			entries, err := p.service.ShowContext(ctx, service.PresetNodeList)
-			if err != nil {
-				return nil, fmt.Errorf("%w: %w", ErrProcessingFailure, err)
-			}
-
-			nodes, ok := toNodes(entries)
-			if !ok {
-				return nil, fmt.Errorf("%w, no nodes received", ErrEmptyResult)
-			}
-
-			return nodes, nil
-		default:
-			entries, err := p.service.ShowContext(ctx, service.PresetNode(name))
-			if err != nil {
-				return nil, fmt.Errorf("%w: %w", ErrProcessingFailure, err)
-			}
-
-			nodes, ok := toNodes(entries)
-			if !ok {
-				return nil, fmt.Errorf("%w, no nodes received", ErrEmptyResult)
-			}
-
-			return nodes, nil
-		}
-	case typeSubscription:
-		switch strings.TrimSpace(name) {
-		case "":
-			entries, err := p.service.ShowContext(ctx, service.PresetSubscriptionList)
-			if err != nil {
-				return nil, fmt.Errorf("%w: %w", ErrProcessingFailure, err)
-			}
-
-			subscriptions, ok := toSubscriptions(entries)
-			if !ok {
-				return nil, fmt.Errorf("%w, no subscriptions received", ErrEmptyResult)
-			}
-
-			return subscriptions, nil
-		default:
-			entries, err := p.service.ShowContext(ctx, service.PresetSubscription(name))
-			if err != nil {
-				return nil, fmt.Errorf("%w: %w", ErrProcessingFailure, err)
-			}
-
-			subscriptions, ok := toSubscriptions(entries)
-			if !ok {
-				return nil, fmt.Errorf("%w, no subscriptions received", ErrEmptyResult)
-			}
-
-			return subscriptions, nil
-		}
-	default:
-		return nil, fmt.Errorf("%w, unusable type", ErrInvalidInput)
-	}
-}
-
-func (p *Passwall) measureLatencyContext(ctx context.Context, node ...Node) ([]Node, error) {
-	nodes := slices.Clone(node)
-	if len(nodes) == 0 {
-		return nil, fmt.Errorf("%w, unusable node", ErrInvalidInput)
-	}
-
-	seen := make(map[string]bool, len(nodes))
-	index := make(map[string]int, len(nodes))
-
-	names := make([]string, 0, len(nodes))
-
-	for i, n := range nodes {
-		name := n.Name()
-
-		if seen[name] {
-			return nil, fmt.Errorf("%w, unusable node", ErrInvalidInput)
-		}
-
-		seen[name] = true
-		index[name] = i
-
-		names = append(names, name)
-	}
-
-	results, err := p.test.MeasureLatencyContext(ctx, names...)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrMeasuringFailure, err)
-	}
-
-	for _, result := range results {
-		i, ok := index[result.Name()]
-		if !ok {
-			return nil, fmt.Errorf("%w, no measurements received", ErrEmptyResult)
-		}
-
-		nodes[i].latency = result
-	}
-
-	return nodes, nil
-}
-
-func (p *Passwall) resubscribeContext(ctx context.Context, subscription ...Subscription) error {
-	if len(subscription) == 0 {
-		return fmt.Errorf("%w, unusable subscription", ErrInvalidInput)
-	}
-
-	names := make([]string, 0, len(subscription))
-
-	for _, s := range subscription {
-		names = append(names, s.Name())
-	}
-
-	err := p.subscription.StartContext(ctx, names...)
-	if err != nil {
-		return fmt.Errorf("%w: %w", ErrUpdatingFailure, err)
+		return err
 	}
 
 	return nil
 }
 
-type ChangePreset struct {
-	preset service.SetPreset
-}
-
-var (
-	PresetActiveNode = func(name string) ChangePreset {
-		return ChangePreset{service.PresetSetActiveNode(name)}
-	}
-)
-
-func (p *Passwall) ChangeContext(ctx context.Context, preset ChangePreset) error {
-	if preset.preset == nil {
-		return fmt.Errorf("%w, unusable preset", ErrInvalidInput)
+func (p *Passwall) RestartContext(ctx context.Context) error {
+	if !p.authentic {
+		return ErrNotInitialized
 	}
 
-	err := p.service.SetContext(ctx, preset.preset)
+	err := p.service.RestartContext(ctx)
 	if err != nil {
-		return fmt.Errorf("%w: %w", ErrProcessingFailure, err)
+		return err
 	}
 
 	return nil

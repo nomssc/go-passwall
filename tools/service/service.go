@@ -1,3 +1,9 @@
+//                        _
+//   ___ ___  ____ _  __ (_)____ ___
+//  (_-</ -_)/ __/| |/ // // __// -_)
+// /___/\__//_/   |___//_/ \__/ \__/
+//
+
 package service
 
 import (
@@ -5,26 +11,29 @@ import (
 	"errors"
 	"fmt"
 	"passwallswitch/internal/pkg/go-openwrt/initd"
+	"passwallswitch/internal/pkg/go-openwrt/tools/connection"
 	"passwallswitch/internal/pkg/go-openwrt/uci"
 	"strings"
 )
 
 var (
-	ErrInvalidInput       = errors.New("invalid input")
-	ErrDefiningFailure    = errors.New("defining failure")
-	ErrControllingFailure = errors.New("controlling failure")
-	ErrEmptyResult        = errors.New("empty result")
+	ErrNotInitialized = errors.New("service: not initialized")
+
+	ErrInvalidArgument = errors.New("service: invalid argument")
+	ErrMalformedNode   = errors.New("malformed node")
+
+	ErrCantConvert = errors.New("service: can't convert")
 )
 
-type Connector interface {
-	CloseContext(ctx context.Context) error
-	Route() []string
-	PrepareRemote(arguments []string) []string
-	ClearSymbols(value string) string
-	Delimit() string
-}
+var (
+	ErrOutOfMemory      = uci.ErrOutOfMemory
+	ErrBadSyntax        = uci.ErrBadSyntax
+	ErrPermissionDenied = uci.ErrPermissionDenied
+	ErrDamagedFile      = uci.ErrDamagedFile
+	ErrNotFound         = uci.ErrNotFound
+)
 
-type Definer interface {
+type Configuerer interface {
 	CommitContext(ctx context.Context, path ...string) error
 	RevertContext(ctx context.Context, path ...string) error
 	AddContext(ctx context.Context, tt string) (string, error)
@@ -32,11 +41,11 @@ type Definer interface {
 	SetContext(ctx context.Context, value string, path ...string) error
 	AddListContext(ctx context.Context, value string, path ...string) error
 	DeleteListContext(ctx context.Context, value string, path ...string) error
-	ShowContext(ctx context.Context, path ...string) (uci.Poly, error)
+	ShowContext(ctx context.Context, path ...string) (uci.Config, error)
 	GetContext(ctx context.Context, path ...string) ([]string, error)
 }
 
-type Operator interface {
+type Controller interface {
 	StartContext(ctx context.Context) error
 	StopContext(ctx context.Context) error
 	RestartContext(ctx context.Context) error
@@ -44,296 +53,262 @@ type Operator interface {
 	DisableContext(ctx context.Context) error
 }
 
-type Service struct {
-	uci   Definer
-	initd Operator
-
-	connection Connector
+type Connector interface {
+	Close() error
+	Route() []string
+	PrepareRemote(arguments []string) []string
+	ClearSymbols(value string) string
+	Delimit() string
 }
 
-func New(connection Connector) *Service {
+type ConnectionDefault struct {
+	*connection.ConnectionDefault
+}
+
+func NewConnectionDefault() *ConnectionDefault {
+	return &ConnectionDefault{connection.NewConnectionDefault()}
+}
+
+type ConnectionSSH struct {
+	*connection.ConnectionSSH
+}
+
+func NewConnectionSSH(user, address string, port int, key string) *ConnectionSSH {
+	return &ConnectionSSH{connection.NewConnectionSSH(user, address, port, key)}
+}
+
+type Service struct {
+	config  Configuerer
+	control Controller
+
+	connection Connector
+
+	authentic bool
+}
+
+func Open(connection Connector) *Service {
 	target := "passwall2"
 
 	return &Service{
-		uci:   uci.New(target, connection),
-		initd: initd.New(target, connection),
+		config:  uci.Open(target, connection),
+		control: initd.Open(target, connection),
 
 		connection: connection,
+
+		authentic: true,
 	}
 }
 
-func (s *Service) CloseContext(ctx context.Context) error {
-	return s.connection.CloseContext(ctx)
+func (s *Service) Close() error {
+	if !s.authentic {
+		return ErrNotInitialized
+	}
+
+	return s.connection.Close()
+}
+
+func (s *Service) LeadNodeContext(ctx context.Context) (Node, error) {
+	if !s.authentic {
+		return Node{}, ErrNotInitialized
+	}
+
+	path := []string{"@global[0]", "node"}
+
+	list, err := s.config.GetContext(ctx, path...)
+	if err != nil {
+		return Node{}, err
+	}
+
+	id := strings.Join(list, "")
+
+	switch id {
+	case PresetDirect.id:
+		return PresetDirect, nil
+	default:
+		config, err := s.config.ShowContext(ctx, id)
+		if err != nil {
+			return Node{}, err
+		}
+
+		sections := config.All()
+
+		node, ok := toNode(sections)
+		if !ok {
+			return Node{}, ErrCantConvert
+		}
+
+		return node, nil
+	}
+}
+
+func (s *Service) ChangeLeadNodeContext(ctx context.Context, next Node) (err error) {
+	if !s.authentic {
+		return ErrNotInitialized
+	}
+
+	if !next.authentic {
+		return fmt.Errorf("%w, %w", ErrInvalidArgument, ErrMalformedNode)
+	}
+
+	path := []string{"@global[0]", "node"}
+
+	switch next {
+	case PresetClose:
+		err := s.config.DeleteContext(ctx, path...)
+		if err != nil {
+			return err
+		}
+	case PresetDirect:
+		fallthrough
+	default:
+		err := s.config.SetContext(ctx, next.ID(), path...)
+		if err != nil {
+			return err
+		}
+	}
+
+	defer func() {
+		if err != nil {
+			e := s.revertChangesContext(context.WithoutCancel(ctx), path...)
+			if e != nil {
+				err = fmt.Errorf("%w ... revert stalled. %w", err, e)
+			}
+		}
+	}()
+
+	err = s.applyChangesContext(ctx, path...)
+	if err != nil {
+		return err
+	}
+
+	return nil
+}
+
+func (s *Service) applyChangesContext(ctx context.Context, path ...string) error {
+	err := s.config.CommitContext(ctx, path...)
+	if err != nil {
+		return err
+	}
+
+	err = s.control.RestartContext(ctx)
+	if err != nil {
+		return err
+	}
+
+	return nil
+}
+
+func (s *Service) revertChangesContext(ctx context.Context, path ...string) error {
+	err := s.config.RevertContext(ctx, path...)
+	if err != nil {
+		return err
+	}
+
+	err = s.control.RestartContext(ctx)
+	if err != nil {
+		return err
+	}
+
+	return nil
+}
+
+func (s *Service) AllNodesContext(ctx context.Context) (NodeList, error) {
+	if !s.authentic {
+		return NodeList{}, ErrNotInitialized
+	}
+
+	config, err := s.config.ShowContext(ctx)
+	if err != nil {
+		return NodeList{}, err
+	}
+
+	nodes, ok := toNodeList(config)
+	if !ok {
+		return NodeList{}, ErrCantConvert
+	}
+
+	return nodes, nil
+}
+
+func (s *Service) AllSubscriptionsContext(ctx context.Context) (SubscriptionList, error) {
+	if !s.authentic {
+		return SubscriptionList{}, ErrNotInitialized
+	}
+
+	config, err := s.config.ShowContext(ctx)
+	if err != nil {
+		return SubscriptionList{}, err
+	}
+
+	subscriptions, ok := toSubscriptionList(config)
+	if !ok {
+		return SubscriptionList{}, ErrCantConvert
+	}
+
+	return subscriptions, nil
 }
 
 func (s *Service) StartContext(ctx context.Context) error {
-	err := s.initd.StartContext(ctx)
+	if !s.authentic {
+		return ErrNotInitialized
+	}
+
+	err := s.control.StartContext(ctx)
 	if err != nil {
-		return fmt.Errorf("%w: %w", ErrControllingFailure, err)
+		return err
 	}
 
 	return nil
 }
 
 func (s *Service) StopContext(ctx context.Context) error {
-	err := s.initd.StopContext(ctx)
+	if !s.authentic {
+		return ErrNotInitialized
+	}
+
+	err := s.control.StopContext(ctx)
 	if err != nil {
-		return fmt.Errorf("%w: %w", ErrControllingFailure, err)
+		return err
 	}
 
 	return nil
 }
 
 func (s *Service) RestartContext(ctx context.Context) error {
-	err := s.initd.RestartContext(ctx)
+	if !s.authentic {
+		return ErrNotInitialized
+	}
+
+	err := s.control.RestartContext(ctx)
 	if err != nil {
-		return fmt.Errorf("%w: %w", ErrControllingFailure, err)
+		return err
 	}
 
 	return nil
 }
 
 func (s *Service) EnableContext(ctx context.Context) error {
-	err := s.initd.EnableContext(ctx)
+	if !s.authentic {
+		return ErrNotInitialized
+	}
+
+	err := s.control.EnableContext(ctx)
 	if err != nil {
-		return fmt.Errorf("%w: %w", ErrControllingFailure, err)
+		return err
 	}
 
 	return nil
 }
 
 func (s *Service) DisableContext(ctx context.Context) error {
-	err := s.initd.DisableContext(ctx)
+	if !s.authentic {
+		return ErrNotInitialized
+	}
+
+	err := s.control.DisableContext(ctx)
 	if err != nil {
-		return fmt.Errorf("%w: %w", ErrControllingFailure, err)
+		return err
 	}
 
 	return nil
-}
-
-type ShowPreset func(ctx context.Context, service *Service) ([]uci.Section, error)
-
-var (
-	PresetNode = func(name string) ShowPreset {
-		return func(ctx context.Context, service *Service) ([]uci.Section, error) {
-			if strings.TrimSpace(name) == "" {
-				return nil, fmt.Errorf("%w, unusable name", ErrInvalidInput)
-			}
-
-			poly, err := service.uci.ShowContext(ctx, name)
-			if err != nil {
-				return nil, fmt.Errorf("%w: %w", ErrDefiningFailure, err)
-			}
-
-			node, ok := poly.Section()
-			if !ok {
-				return nil, fmt.Errorf("%w, no entries received", ErrEmptyResult)
-			}
-			for _, n := range node {
-				if n.Type() != "nodes" {
-					return nil, fmt.Errorf("%w, not a node", ErrInvalidInput)
-				}
-			}
-
-			return node, nil
-		}
-	}
-	PresetSubscription = func(name string) ShowPreset {
-		return func(ctx context.Context, service *Service) ([]uci.Section, error) {
-			if strings.TrimSpace(name) == "" {
-				return nil, fmt.Errorf("%w, unusable name", ErrInvalidInput)
-			}
-
-			poly, err := service.uci.ShowContext(ctx, name)
-			if err != nil {
-				return nil, fmt.Errorf("%w: %w", ErrDefiningFailure, err)
-			}
-
-			subscription, ok := poly.Section()
-			if !ok {
-				return nil, fmt.Errorf("%w, no entries received", ErrEmptyResult)
-			}
-			for _, s := range subscription {
-				if s.Type() != "subscribe_list" {
-					return nil, fmt.Errorf("%w, not a subscription", ErrInvalidInput)
-				}
-			}
-
-			return subscription, nil
-		}
-	}
-	PresetNodeList ShowPreset = func(ctx context.Context, service *Service) ([]uci.Section, error) {
-		poly, err := service.uci.ShowContext(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("%w: %w", ErrDefiningFailure, err)
-		}
-
-		nodes, ok := poly.FilterByType("nodes")
-		if !ok {
-			return nil, fmt.Errorf("%w, no entries received", ErrEmptyResult)
-		}
-
-		return nodes, nil
-	}
-	PresetSubscriptionList ShowPreset = func(ctx context.Context, service *Service) ([]uci.Section, error) {
-		poly, err := service.uci.ShowContext(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("%w: %w", ErrDefiningFailure, err)
-		}
-
-		subscriptions, ok := poly.FilterByType("subscribe_list")
-		if !ok {
-			return nil, fmt.Errorf("%w, no entries received", ErrEmptyResult)
-		}
-
-		return subscriptions, nil
-	}
-)
-
-func (s *Service) ShowContext(ctx context.Context, preset ShowPreset) ([]Entry, error) {
-	if preset == nil {
-		return nil, fmt.Errorf("%w, unusable preset", ErrInvalidInput)
-	}
-
-	sections, err := preset(ctx, s)
-	if err != nil {
-		return nil, err
-	}
-
-	entries, ok := toEntries(sections)
-	if !ok {
-		return nil, fmt.Errorf("%w, no entries received", ErrEmptyResult)
-	}
-
-	return entries, nil
-}
-
-type GetPreset func(ctx context.Context, service *Service) ([]string, error)
-
-var (
-	PresetGetActiveNode GetPreset = func(ctx context.Context, service *Service) ([]string, error) {
-		name, err := service.uci.GetContext(ctx, "@global[0]", "node")
-		if err != nil {
-			return nil, fmt.Errorf("%w: %w", ErrDefiningFailure, err)
-		}
-		if len(name) == 0 {
-			return nil, fmt.Errorf("%w, no active node received", ErrEmptyResult)
-		}
-
-		return name, nil
-	}
-)
-
-func (s *Service) GetContext(ctx context.Context, preset GetPreset) ([]string, error) {
-	if preset == nil {
-		return nil, fmt.Errorf("%w, unusable preset", ErrInvalidInput)
-	}
-
-	return preset(ctx, s)
-}
-
-type SetPreset func(ctx context.Context, service *Service) (err error)
-
-var (
-	PresetSetActiveNode = func(name string) SetPreset {
-		return func(ctx context.Context, service *Service) (err error) {
-			if strings.TrimSpace(name) == "" {
-				return fmt.Errorf("%w, unusable name", ErrInvalidInput)
-			}
-
-			tt, err := service.uci.GetContext(ctx, name)
-			if err != nil {
-				return fmt.Errorf("%w: %w", ErrDefiningFailure, err)
-			}
-			if strings.Join(tt, "") != "nodes" {
-				return fmt.Errorf("%w, unusable name", ErrInvalidInput)
-			}
-
-			path := []string{"@global[0]", "node"}
-
-			var previous string
-			var had bool
-
-			value, err := service.uci.GetContext(ctx, path...)
-			switch {
-			case err == nil:
-				previous = strings.Join(value, "")
-				had = previous != ""
-			case errors.Is(err, uci.ErrEmptyResult):
-				previous = ""
-				had = false
-			default:
-				return fmt.Errorf("%w: %w", ErrDefiningFailure, err)
-			}
-
-			committed := false
-
-			defer func() {
-				if err == nil {
-					return
-				}
-
-				if !committed {
-					e := service.uci.RevertContext(ctx, path...)
-					if e != nil {
-						err = fmt.Errorf("%w after %w", e, err)
-					}
-
-					return
-				}
-
-				var e error
-
-				if had {
-					e = service.uci.SetContext(ctx, previous, path...)
-				} else {
-					e = service.uci.DeleteContext(ctx, path...)
-				}
-				if e != nil {
-					err = fmt.Errorf("%w after %w", e, err)
-
-					return
-				}
-
-				e = service.uci.CommitContext(ctx, path...)
-				if e != nil {
-					err = fmt.Errorf("%w after %w", e, err)
-
-					return
-				}
-
-				e = service.initd.RestartContext(ctx)
-				if e != nil {
-					err = fmt.Errorf("%w after %w", e, err)
-				}
-			}()
-
-			err = service.uci.SetContext(ctx, name, path...)
-			if err != nil {
-				return fmt.Errorf("%w: %w", ErrDefiningFailure, err)
-			}
-
-			err = service.uci.CommitContext(ctx, path...)
-			if err != nil {
-				return fmt.Errorf("%w: %w", ErrDefiningFailure, err)
-			}
-
-			committed = true
-
-			err = service.initd.RestartContext(ctx)
-			if err != nil {
-				return fmt.Errorf("%w: %w", ErrControllingFailure, err)
-			}
-
-			return nil
-		}
-	}
-)
-
-func (s *Service) SetContext(ctx context.Context, preset SetPreset) error {
-	if preset == nil {
-		return fmt.Errorf("%w, unusable preset", ErrInvalidInput)
-	}
-
-	return preset(ctx, s)
 }

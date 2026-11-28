@@ -1,76 +1,138 @@
 package service
 
 import (
-	"passwallswitch/internal/pkg/go-openwrt/uci"
 	"slices"
 	"strings"
 )
 
-type Preference struct {
-	data uci.Option
+type Node struct {
+	id       string
+	name     string
+	protocol string
+	group    string
+
+	authentic bool
 }
 
-func (p Preference) Name() string {
-	return p.data.Name()
+var (
+	PresetClose  = Node{id: "_close", authentic: true}
+	PresetDirect = Node{id: "_direct", authentic: true}
+)
+
+func (n Node) ID() string {
+	return n.id
 }
 
-func (p Preference) Value() []string {
-	return slices.Clone(p.data.Value())
+func (n Node) Name() string {
+	return n.name
 }
 
-type Entry struct {
-	data uci.Section
+func (n Node) Protocol() string {
+	return n.protocol
 }
 
-func (e Entry) Name() string {
-	return e.data.Name()
+func (n Node) Group() string {
+	return n.group
 }
 
-func (e Entry) Type() string {
-	return e.data.Type()
+type NodeList struct {
+	nodes []Node
+
+	authentic bool
 }
 
-func (e Entry) Option(name ...string) ([]Preference, bool) {
-	switch len(name) {
-	case 0:
-		options, _ := e.data.Option()
+func (n NodeList) All() []Node {
+	return slices.Clone(n.nodes)
+}
 
-		preferences := make([]Preference, 0, len(options))
-
-		for _, option := range options {
-			preferences = append(preferences, Preference{data: option})
-		}
-
-		return preferences, true
-	case 1:
-		var n string
-
-		for _, n = range name {
-			if strings.TrimSpace(n) == "" {
-				return nil, false
-			}
-		}
-
-		var preference Preference
-		var found bool
-
-		options, _ := e.data.Option()
-
-		for _, option := range options {
-			if option.Name() == n {
-				preference = Preference{data: option}
-				found = true
-
-				break
-			}
-		}
-
-		if !found {
-			return nil, false
-		}
-
-		return []Preference{preference}, true
-	default:
-		return nil, false
+func (n NodeList) Find(id string) (Node, bool) {
+	if strings.TrimSpace(id) == "" {
+		return Node{}, false
 	}
+
+	for _, node := range n.nodes {
+		if node.id == id {
+			return node, true
+		}
+	}
+
+	return Node{}, false
+}
+
+func (n NodeList) Groups() [][]Node {
+	nodes := slices.Clone(n.nodes)
+
+	if len(nodes) == 0 {
+		return nil
+	}
+
+	slices.SortFunc(nodes, func(a, b Node) int {
+		return strings.Compare(a.group, b.group)
+	})
+
+	var groups [][]Node
+
+	group := nodes[0].group
+	node := nodes[0]
+
+	var start, end int
+
+	for end, node = range nodes {
+		if node.group != group {
+			groups = append(groups, nodes[start:end])
+			group = node.group
+			start = end
+		}
+	}
+
+	groups = append(groups, nodes[start:])
+
+	return groups
+}
+
+func (n NodeList) Count() int {
+	return len(n.nodes)
+}
+
+type Subscription struct {
+	id   string
+	name string
+
+	authentic bool
+}
+
+func (s Subscription) ID() string {
+	return s.id
+}
+
+func (s Subscription) Name() string {
+	return s.name
+}
+
+type SubscriptionList struct {
+	subscriptions []Subscription
+
+	authentic bool
+}
+
+func (s SubscriptionList) All() []Subscription {
+	return slices.Clone(s.subscriptions)
+}
+
+func (s SubscriptionList) Find(id string) (Subscription, bool) {
+	if strings.TrimSpace(id) == "" {
+		return Subscription{}, false
+	}
+
+	for _, subscription := range s.subscriptions {
+		if subscription.id == id {
+			return subscription, true
+		}
+	}
+
+	return Subscription{}, false
+}
+
+func (s SubscriptionList) Count() int {
+	return len(s.subscriptions)
 }
