@@ -4,6 +4,8 @@
 // \__/ \__//___/\__/
 //
 
+// Package test measures node latency and reachability by running PassWall2's
+// url_test_node strategy script on the target host.
 package test
 
 import (
@@ -19,51 +21,78 @@ import (
 )
 
 var (
+	// ErrNotInitialized is returned when a Test is used without having been
+	// constructed by Open.
 	ErrNotInitialized = errors.New("test: not initialized")
 
+	// ErrInvalidArgument is returned when an argument is empty or otherwise
+	// unusable.
 	ErrInvalidArgument = errors.New("test: invalid argument")
-	ErrMalformedID     = errors.New("malformed id")
+	// ErrMalformedID is returned when a node ID is blank.
+	ErrMalformedID = errors.New("malformed id")
 
+	// ErrBrokenCommand is returned when the built command line is incomplete.
 	ErrBrokenCommand = errors.New("test: broken command")
 
+	// ErrTimedOut is returned when a node answers with an unexpected HTTP
+	// status code.
 	ErrTimedOut = errors.New("test: timed out")
 
-	ErrNotInstalled          = errors.New("test: not installed")
+	// ErrNotInstalled is returned when the test script is missing on the host.
+	ErrNotInstalled = errors.New("test: not installed")
+	// ErrConnectionUnavailable is returned when the host cannot be reached.
 	ErrConnectionUnavailable = errors.New("test: connection unavailable")
 
+	// ErrCantConvert is returned when the script output cannot be parsed.
 	ErrCantConvert = errors.New("test: can't convert")
 )
 
+// Invoker runs a command on the target host and returns its standard output,
+// its exit code, and any error.
 type Invoker interface {
 	ProcessContext(ctx context.Context, command string, arguments ...string) (string, int, error)
 }
 
+// Connector is a transport to the OpenWrt host, such as a local shell or SSH.
 type Connector interface {
+	// Close releases the underlying transport.
 	Close() error
+	// Route returns the command prefix that selects the target host.
 	Route() []string
+	// PrepareRemote wraps arguments for execution on the target host.
 	PrepareRemote(arguments []string) []string
 }
 
+// ConnectionDefault is a Connector that runs commands on the local host.
 type ConnectionDefault struct {
 	*connection.ConnectionDefault
 }
 
+// NewConnectionDefault returns a Connector that runs commands locally.
 func NewConnectionDefault() *ConnectionDefault {
 	return &ConnectionDefault{connection.NewConnectionDefault()}
 }
 
+// ConnectionSSH is a Connector that runs commands on a host over SSH.
 type ConnectionSSH struct {
 	*connection.ConnectionSSH
 }
 
+// NewConnectionSSH returns an SSH Connector for user@address:port that
+// authenticates with key.
 func NewConnectionSSH(user, address string, port int, key string) *ConnectionSSH {
 	return &ConnectionSSH{connection.NewConnectionSSH(user, address, port, key)}
 }
 
+// Config configures a Test.
 type Config struct {
+	// ConcurrencyLimit is the maximum number of simultaneous measurements.
+	// Values of zero or less leave the default of 5 in place.
 	ConcurrencyLimit int
 }
 
+// Test measures node reachability on a host. The zero value is not usable;
+// create one with Open.
 type Test struct {
 	limit int
 
@@ -75,6 +104,8 @@ type Test struct {
 	authentic bool
 }
 
+// Open returns a Test that runs PassWall2's test script on the host reached
+// through connection.
 func Open(connection Connector, config ...Config) *Test {
 	test := &Test{
 		limit: 5,
@@ -96,6 +127,8 @@ func Open(connection Connector, config ...Config) *Test {
 	return test
 }
 
+// Close releases the connection used by the Test. The Test must not be used
+// afterwards.
 func (t *Test) Close() error {
 	if !t.authentic {
 		return ErrNotInitialized
@@ -104,6 +137,11 @@ func (t *Test) Close() error {
 	return t.connection.Close()
 }
 
+// PingURLContext measures the nodes with the given IDs and streams one State
+// per node on the returned channel. The channel is closed once every
+// measurement has been delivered or ctx is done. At most
+// Config.ConcurrencyLimit measurements run at once. At least one ID is
+// required.
 func (t *Test) PingURLContext(ctx context.Context, id ...string) (<-chan State, error) {
 	if !t.authentic {
 		return nil, ErrNotInitialized

@@ -4,6 +4,8 @@
 // /___/\_,_//_.__//___/\__//_/  /_// .__/\__//_/ \___//_//_/
 //                                 /_/
 
+// Package subscription refreshes PassWall2 subscriptions by running the
+// subscribe.lua script on the target host.
 package subscription
 
 import (
@@ -19,47 +21,72 @@ import (
 )
 
 var (
+	// ErrNotInitialized is returned when a Subscription is used without
+	// having been constructed by Open.
 	ErrNotInitialized = errors.New("subscription: not initialized")
 
+	// ErrInvalidArgument is returned when an argument is empty or otherwise
+	// unusable.
 	ErrInvalidArgument = errors.New("subscription: invalid argument")
-	ErrMalformedID     = errors.New("malformed id")
+	// ErrMalformedID is returned when a subscription ID is blank.
+	ErrMalformedID = errors.New("malformed id")
 
+	// ErrBrokenCommand is returned when the built command line is incomplete.
 	ErrBrokenCommand = errors.New("subscription: broken command")
 
-	ErrNotInstalled          = errors.New("subscription: not installed")
+	// ErrNotInstalled is returned when lua or the script is missing on the
+	// host.
+	ErrNotInstalled = errors.New("subscription: not installed")
+	// ErrConnectionUnavailable is returned when the host cannot be reached.
 	ErrConnectionUnavailable = errors.New("subscription: connection unavailable")
 )
 
+// Invoker runs a command on the target host and returns its exit code and any
+// error.
 type Invoker interface {
 	ProcessContext(ctx context.Context, command string, arguments ...string) (int, error)
 }
 
+// Connector is a transport to the OpenWrt host, such as a local shell or SSH.
 type Connector interface {
+	// Close releases the underlying transport.
 	Close() error
+	// Route returns the command prefix that selects the target host.
 	Route() []string
+	// PrepareRemote wraps arguments for execution on the target host.
 	PrepareRemote(arguments []string) []string
 }
 
+// ConnectionDefault is a Connector that runs commands on the local host.
 type ConnectionDefault struct {
 	*connection.ConnectionDefault
 }
 
+// NewConnectionDefault returns a Connector that runs commands locally.
 func NewConnectionDefault() *ConnectionDefault {
 	return &ConnectionDefault{connection.NewConnectionDefault()}
 }
 
+// ConnectionSSH is a Connector that runs commands on a host over SSH.
 type ConnectionSSH struct {
 	*connection.ConnectionSSH
 }
 
+// NewConnectionSSH returns an SSH Connector for user@address:port that
+// authenticates with key.
 func NewConnectionSSH(user, address string, port int, key string) *ConnectionSSH {
 	return &ConnectionSSH{connection.NewConnectionSSH(user, address, port, key)}
 }
 
+// Config configures a Subscription.
 type Config struct {
+	// ConcurrencyLimit is the maximum number of simultaneous refreshes.
+	// Values of zero or less leave the default of 5 in place.
 	ConcurrencyLimit int
 }
 
+// Subscription refreshes PassWall2 subscription entries on a host. The zero
+// value is not usable; create one with Open.
 type Subscription struct {
 	limit int
 
@@ -72,6 +99,8 @@ type Subscription struct {
 	authentic bool
 }
 
+// Open returns a Subscription that runs PassWall2's subscribe.lua script on
+// the host reached through connection.
 func Open(connection Connector, config ...Config) *Subscription {
 	subscription := &Subscription{
 		limit: 5,
@@ -94,6 +123,8 @@ func Open(connection Connector, config ...Config) *Subscription {
 	return subscription
 }
 
+// Close releases the connection used by the Subscription. The Subscription
+// must not be used afterwards.
 func (s *Subscription) Close() error {
 	if !s.authentic {
 		return ErrNotInitialized
@@ -102,6 +133,10 @@ func (s *Subscription) Close() error {
 	return s.connection.Close()
 }
 
+// RefreshContext updates the subscriptions with the given IDs and streams one
+// Result per subscription on the returned channel. The channel is closed once
+// every update has been delivered or ctx is done. At most
+// Config.ConcurrencyLimit updates run at once. At least one ID is required.
 func (s *Subscription) RefreshContext(ctx context.Context, id ...string) (<-chan Result, error) {
 	if !s.authentic {
 		return nil, ErrNotInitialized
