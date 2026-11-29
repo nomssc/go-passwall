@@ -3,8 +3,8 @@ package service
 import (
 	"testing"
 
+	"github.com/nomssc/go-openwrt/uci"
 	"github.com/stretchr/testify/require"
-	"passwallswitch/internal/pkg/go-openwrt/uci"
 )
 
 // Test_toNodeList_Empty_Unit tests converting an empty config.

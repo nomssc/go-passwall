@@ -10,11 +10,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"passwallswitch/internal/pkg/go-openwrt/tools/connection"
 	"github.com/nomssc/go-passwall/tools/test/internal/invocation"
 	"slices"
 	"strings"
 	"sync"
+
+	"github.com/nomssc/go-openwrt/tools/connection"
 )
 
 var (

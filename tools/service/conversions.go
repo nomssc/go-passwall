@@ -1,7 +1,7 @@
 package service
 
 import (
-	"passwallswitch/internal/pkg/go-openwrt/uci"
+	"github.com/nomssc/go-openwrt/uci"
 )
 
 func toNodeList(config uci.Config) (NodeList, bool) {

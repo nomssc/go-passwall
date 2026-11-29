@@ -5,8 +5,8 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/nomssc/go-openwrt/uci"
 	"github.com/stretchr/testify/require"
-	"passwallswitch/internal/pkg/go-openwrt/uci"
 )
 
 // fakeConfiguerer implements uci.Configuerer

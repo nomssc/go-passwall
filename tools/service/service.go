@@ -10,10 +10,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"passwallswitch/internal/pkg/go-openwrt/initd"
-	"passwallswitch/internal/pkg/go-openwrt/tools/connection"
-	"passwallswitch/internal/pkg/go-openwrt/uci"
 	"strings"
+
+	"github.com/nomssc/go-openwrt/initd"
+	"github.com/nomssc/go-openwrt/tools/connection"
+	"github.com/nomssc/go-openwrt/uci"
 )
 
 var (
