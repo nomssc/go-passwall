@@ -2,9 +2,8 @@
 //   ___ __ __ / /   ___ ____ ____ (_)___  / /_ (_)___   ___
 //  (_-</ // // _ \ (_-</ __// __// // _ \/ __// // _ \ / _ \
 // /___/\_,_//_.__//___/\__//_/  /_// .__/\__//_/ \___//_//_/
-//                                 /_/
 
-// Package subscription refreshes PassWall2 subscriptions by running the
+// Package subscription refreshes Passwall2 subscriptions by running the
 // subscribe.lua script on the target host.
 package subscription
 
@@ -12,27 +11,26 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/nomssc/go-passwall/tools/subscription/internal/invocation"
-	"slices"
-	"strings"
 	"sync"
+	"time"
 
-	"github.com/nomssc/go-openwrt/tools/connection"
+	"github.com/nomssc/go-openwrt/tools/rpc"
+	"github.com/nomssc/go-openwrt/tools/validation"
+	"golang.org/x/crypto/ssh"
+)
+
+const (
+	limit  = 10
+	binary = "lua"
+	script = "/usr/share/passwall2/subscribe.lua"
 )
 
 var (
-	// ErrNotInitialized is returned when a Subscription is used without
-	// having been constructed by Open.
-	ErrNotInitialized = errors.New("subscription: not initialized")
-
 	// ErrInvalidArgument is returned when an argument is empty or otherwise
 	// unusable.
 	ErrInvalidArgument = errors.New("subscription: invalid argument")
 	// ErrMalformedID is returned when a subscription ID is blank.
 	ErrMalformedID = errors.New("malformed id")
-
-	// ErrBrokenCommand is returned when the built command line is incomplete.
-	ErrBrokenCommand = errors.New("subscription: broken command")
 
 	// ErrNotInstalled is returned when lua or the script is missing on the
 	// host.
@@ -41,188 +39,125 @@ var (
 	ErrConnectionUnavailable = errors.New("subscription: connection unavailable")
 )
 
-// Invoker runs a command on the target host and returns its exit code and any
-// error.
-type Invoker interface {
-	ProcessContext(ctx context.Context, command string, arguments ...string) (int, error)
-}
-
-// Connector is a transport to the OpenWrt host, such as a local shell or SSH.
-type Connector interface {
-	// Close releases the underlying transport.
+// Caller runs an external command and returns its trimmed standard output.
+// QueryContext must stop the command and wrap [context.Context.Err] when ctx is
+// done. Implementations must be safe for concurrent use.
+type Caller interface {
+	Query(command string, arguments []string) (string, error)
+	QueryContext(ctx context.Context, command string, arguments []string) (string, error)
 	Close() error
-	// Route returns the command prefix that selects the target host.
-	Route() []string
-	// PrepareRemote wraps arguments for execution on the target host.
-	PrepareRemote(arguments []string) []string
 }
 
-// ConnectionDefault is a Connector that runs commands on the local host.
-type ConnectionDefault struct {
-	*connection.ConnectionDefault
+// SSHConfig configures an [SSH] caller.
+type SSHConfig struct {
+	// User is the remote login name.
+	User string
+	// Host is the remote host or IP address.
+	Host string
+	// Port is the remote TCP port.
+	Port string
+
+	// Auth lists the authentication methods offered to the server.
+	Auth []ssh.AuthMethod
+
+	// Callback verifies the server host key. It must not be nil.
+	Callback ssh.HostKeyCallback
+
+	// Timeout bounds the initial TCP dial.
+	Timeout time.Duration
 }
 
-// NewConnectionDefault returns a Connector that runs commands locally.
-func NewConnectionDefault() *ConnectionDefault {
-	return &ConnectionDefault{connection.NewConnectionDefault()}
+// SSH is a [Caller] that runs uci commands over an SSH connection. It is safe
+// for concurrent use and must be closed with [rpc.SSH.Close] when no longer
+// needed.
+type SSH struct {
+	*rpc.SSH
 }
 
-// ConnectionSSH is a Connector that runs commands on a host over SSH.
-type ConnectionSSH struct {
-	*connection.ConnectionSSH
+// NewSSH connects to an OpenWrt device over SSH and returns a caller bound to
+// it. The caller must be closed when no longer needed.
+func NewSSH(config SSHConfig) (*SSH, error) {
+	r, err := rpc.NewSSH(rpc.SSHConfig{
+		User: config.User,
+		Host: config.Host,
+		Port: config.Port,
+		Auth: config.Auth,
+
+		Callback: config.Callback,
+
+		Timeout: config.Timeout,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	return &SSH{SSH: r}, nil
 }
 
-// NewConnectionSSH returns an SSH Connector for user@address:port that
-// authenticates with key.
-func NewConnectionSSH(user, address string, port int, key string) *ConnectionSSH {
-	return &ConnectionSSH{connection.NewConnectionSSH(user, address, port, key)}
-}
-
-// Config configures a Subscription.
-type Config struct {
-	// ConcurrencyLimit is the maximum number of simultaneous refreshes.
-	// Values of zero or less leave the default of 5 in place.
-	ConcurrencyLimit int
-}
-
-// Subscription refreshes PassWall2 subscription entries on a host. The zero
-// value is not usable; create one with Open.
+// Subscription refreshes Passwall2 subscription entries on a host. The zero
+// value is not usable; create one with [New].
 type Subscription struct {
-	limit int
-
-	invocation Invoker
-
-	connection Connector
-
-	binary    string
-	script    string
-	authentic bool
+	remote Caller
 }
 
-// Open returns a Subscription that runs PassWall2's subscribe.lua script on
-// the host reached through connection.
-func Open(connection Connector, config ...Config) *Subscription {
-	subscription := &Subscription{
-		limit: 5,
+// New returns a Subscription that runs Passwall2's subscribe.lua script on
+// the host reached through the given caller. If no caller is provided, a
+// default connection is used.
+func New(remote ...Caller) *Subscription {
+	var r Caller
 
-		invocation: invocation.New(),
-
-		connection: connection,
-
-		binary:    "lua",
-		script:    "/usr/share/passwall2/subscribe.lua",
-		authentic: true,
+	if len(remote) != 0 {
+		r = remote[0]
 	}
 
-	if len(config) > 0 {
-		if config[0].ConcurrencyLimit > 0 {
-			subscription.limit = config[0].ConcurrencyLimit
-		}
+	if r == nil {
+		r = rpc.NewDefault()
 	}
 
-	return subscription
+	return &Subscription{
+		remote: r,
+	}
 }
 
 // Close releases the connection used by the Subscription. The Subscription
 // must not be used afterwards.
 func (s *Subscription) Close() error {
-	if !s.authentic {
-		return ErrNotInitialized
+	err := s.remote.Close()
+	if err != nil {
+		return err
 	}
 
-	return s.connection.Close()
+	return nil
 }
 
 // RefreshContext updates the subscriptions with the given IDs and streams one
 // Result per subscription on the returned channel. The channel is closed once
-// every update has been delivered or ctx is done. At most
-// Config.ConcurrencyLimit updates run at once. At least one ID is required.
+// every update has been delivered or ctx is done. At least one ID is required.
 func (s *Subscription) RefreshContext(ctx context.Context, id ...string) (<-chan Result, error) {
-	if !s.authentic {
-		return nil, ErrNotInitialized
-	}
-
 	if len(id) == 0 {
 		return nil, fmt.Errorf("%w, %w", ErrInvalidArgument, ErrMalformedID)
 	}
 
 	for _, i := range id {
-		if strings.TrimSpace(i) == "" {
+		if !validation.IsValidSection(i) {
 			return nil, fmt.Errorf("%w, %w", ErrInvalidArgument, ErrMalformedID)
 		}
 	}
 
-	switch len(id) {
-	case 1:
-		return s.refreshSingleContext(ctx, id[0])
-	default:
-		return s.refreshMultipleContext(ctx, id...)
-	}
-}
-
-func (s *Subscription) refreshSingleContext(ctx context.Context, id string) (<-chan Result, error) {
-	credentials := s.connection.Route()
-
-	remote := s.connection.PrepareRemote([]string{
-		s.binary,
-		s.script,
-		"start",
-		id,
-	})
-
-	command := make([]string, 0, len(credentials)+len(remote))
-	command = append(command, credentials...)
-	command = append(command, remote...)
-
-	if len(command) < 2 {
-		return nil, ErrBrokenCommand
-	}
-
-	out := make(chan Result, 1)
-
-	go func() {
-		defer close(out)
-
-		out <- s.startContext(ctx, command, id)
-	}()
-
-	return out, nil
-}
-
-func (s *Subscription) refreshMultipleContext(ctx context.Context, ids ...string) (<-chan Result, error) {
-	credentials := s.connection.Route()
-
-	remote := s.connection.PrepareRemote([]string{
-		s.binary,
-		s.script,
-		"start",
-	})
-
-	command := make([]string, 0, len(credentials)+len(remote)+1)
-	command = append(command, credentials...)
-	command = append(command, remote...)
-
-	if len(command) < 2 {
-		return nil, ErrBrokenCommand
-	}
-
-	out := make(chan Result, len(ids))
+	out := make(chan Result, len(id))
 
 	go func() {
 		defer close(out)
 
 		var wg sync.WaitGroup
 
-		rl := make(chan struct{}, s.limit)
+		rl := make(chan struct{}, limit)
 
-		for _, i := range ids {
+		for _, i := range id {
 			wg.Add(1)
 
 			go func() {
 				defer wg.Done()
-
-				command := slices.Clone(command)
-				command = append(command, s.connection.PrepareRemote([]string{i})...)
 
 				select {
 				case <-ctx.Done():
@@ -232,7 +167,29 @@ func (s *Subscription) refreshMultipleContext(ctx context.Context, ids ...string
 
 				defer func() { <-rl }()
 
-				out <- s.startContext(ctx, command, i)
+				_, err := s.remote.QueryContext(
+					ctx,
+					binary,
+					[]string{
+						script,
+						"start",
+						i,
+					})
+				if err != nil {
+					out <- Result{
+						subscription: i,
+
+						status: StatusFailure,
+						error:  fmt.Errorf("subscription: %w", err),
+					}
+				}
+
+				out <- Result{
+					subscription: i,
+
+					status: StatusOK,
+					error:  nil,
+				}
 			}()
 		}
 
@@ -240,37 +197,4 @@ func (s *Subscription) refreshMultipleContext(ctx context.Context, ids ...string
 	}()
 
 	return out, nil
-}
-
-func (s *Subscription) startContext(ctx context.Context, command []string, id string) Result {
-	code, err := s.invocation.ProcessContext(ctx, command[0], command[1:]...)
-	if err != nil {
-		result := Result{
-			subscription: id,
-
-			status: StatusFailure,
-		}
-
-		switch code {
-		case 127:
-			result.error = ErrNotInstalled
-
-			return result
-		case 255:
-			result.error = ErrConnectionUnavailable
-
-			return result
-		}
-
-		result.error = fmt.Errorf("subscription: %w", err)
-
-		return result
-	}
-
-	return Result{
-		subscription: id,
-
-		status: StatusOK,
-		error:  nil,
-	}
 }

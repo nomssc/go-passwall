@@ -8,45 +8,45 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// fakeInvoker implements Invoker
-type fakeInvoker struct {
-	calls     int
-	ctx       context.Context
-	command   string
-	arguments []string
-	code      int
-	err       error
-}
-
-func (m *fakeInvoker) ProcessContext(ctx context.Context, command string, arguments ...string) (int, error) {
-	m.calls++
-	m.ctx = ctx
-	m.command = command
-	m.arguments = append([]string(nil), arguments...)
-	return m.code, m.err
-}
-
-// fakeConnector implements Connector
-type fakeConnector struct {
-	route      []string
-	routeCalls int
-	closed     bool
-	closeErr   error
-}
-
-func (m *fakeConnector) Route() []string                           { m.routeCalls++; return m.route }
-func (m *fakeConnector) Close() error                              { m.closed = true; return m.closeErr }
-func (m *fakeConnector) PrepareRemote(arguments []string) []string { return arguments }
-
-// Test_Subscription_Close_Unit tests closing a subscription.
-func Test_Subscription_Close_Unit(t *testing.T) {
-	conn := &fakeConnector{}
-	s := &Subscription{
-		limit:      5,
-		invocation: &fakeInvoker{},
-		connection: conn,
-		authentic:  true,
+// fakeCaller implements Caller and records each QueryContext invocation.
+type fakeCaller struct {
+	queries []struct {
+		command string
+		args    []string
 	}
+	err      error
+	closed   bool
+	closeErr error
+}
+
+func (m *fakeCaller) Query(command string, arguments []string) (string, error) {
+	return "", nil
+}
+
+func (m *fakeCaller) QueryContext(ctx context.Context, command string, arguments []string) (string, error) {
+	m.queries = append(m.queries, struct {
+		command string
+		args    []string
+	}{command, arguments})
+	if m.err != nil {
+		return "", m.err
+	}
+	return "ok", nil
+}
+
+func (m *fakeCaller) Close() error {
+	m.closed = true
+	return m.closeErr
+}
+
+func newSubscription(remote ...Caller) *Subscription {
+	return New(remote...)
+}
+
+// Test_Subscription_Close_Unit tests that Close releases the remote caller.
+func Test_Subscription_Close_Unit(t *testing.T) {
+	conn := &fakeCaller{}
+	s := &Subscription{remote: conn}
 
 	err := s.Close()
 
@@ -54,28 +54,21 @@ func Test_Subscription_Close_Unit(t *testing.T) {
 	require.True(t, conn.closed)
 }
 
-// Test_Subscription_Close_Uninitialized_Unit tests closing an uninitialized subscription.
-func Test_Subscription_Close_Uninitialized_Unit(t *testing.T) {
-	conn := &fakeConnector{}
-	s := &Subscription{
-		connection: conn,
-		authentic:  false,
-	}
+// Test_Subscription_Close_RemoteError tests that Close propagates a remote
+// close error and still marks the caller closed.
+func Test_Subscription_Close_RemoteError_Unit(t *testing.T) {
+	conn := &fakeCaller{closeErr: errors.New("boom")}
+	s := &Subscription{remote: conn}
 
 	err := s.Close()
 
-	require.ErrorIs(t, err, ErrNotInitialized)
-	require.False(t, conn.closed)
+	require.ErrorIs(t, err, conn.closeErr)
+	require.True(t, conn.closed)
 }
 
-// Test_Subscription_RefreshContext_NoIDs_Unit tests that no IDs returns an error.
+// Test_Subscription_RefreshContext_NoIDs tests that no IDs returns an error.
 func Test_Subscription_RefreshContext_NoIDs_Unit(t *testing.T) {
-	s := &Subscription{
-		limit:      5,
-		invocation: &fakeInvoker{},
-		connection: &fakeConnector{},
-		authentic:  true,
-	}
+	s := &Subscription{remote: &fakeCaller{}}
 
 	result, err := s.RefreshContext(context.Background())
 
@@ -84,14 +77,10 @@ func Test_Subscription_RefreshContext_NoIDs_Unit(t *testing.T) {
 	require.Nil(t, result)
 }
 
-// Test_Subscription_RefreshContext_BlankID_Unit tests that a blank ID returns an error.
+// Test_Subscription_RefreshContext_BlankID tests that a blank ID returns an
+// error.
 func Test_Subscription_RefreshContext_BlankID_Unit(t *testing.T) {
-	s := &Subscription{
-		limit:      5,
-		invocation: &fakeInvoker{},
-		connection: &fakeConnector{},
-		authentic:  true,
-	}
+	s := &Subscription{remote: &fakeCaller{}}
 
 	result, err := s.RefreshContext(context.Background(), "  ")
 
@@ -100,15 +89,11 @@ func Test_Subscription_RefreshContext_BlankID_Unit(t *testing.T) {
 	require.Nil(t, result)
 }
 
-// Test_Subscription_RefreshContext_Single_Unit tests refreshing a single subscription.
+// Test_Subscription_RefreshContext_Single tests refreshing a single
+// subscription delivers one Result with StatusOK.
 func Test_Subscription_RefreshContext_Single_Unit(t *testing.T) {
-	inv := &fakeInvoker{}
-	s := &Subscription{
-		limit:      5,
-		invocation: inv,
-		connection: &fakeConnector{},
-		authentic:  true,
-	}
+	inv := &fakeCaller{}
+	s := &Subscription{remote: inv}
 
 	result, err := s.RefreshContext(context.Background(), "my-sub")
 
@@ -120,119 +105,49 @@ func Test_Subscription_RefreshContext_Single_Unit(t *testing.T) {
 	require.Equal(t, StatusOK, r.Status())
 	require.Nil(t, r.Error())
 
-	require.Equal(t, 1, inv.calls)
+	require.Len(t, inv.queries, 1)
+	require.Equal(t, binary, inv.queries[0].command)
+	require.Equal(t, []string{script, "start", "my-sub"}, inv.queries[0].args)
 }
 
-// Test_Subscription_RefreshContext_Multiple_Unit tests refreshing multiple subscriptions.
+// Test_Subscription_RefreshContext_Multiple tests refreshing multiple
+// subscriptions delivers one Result per ID.
 func Test_Subscription_RefreshContext_Multiple_Unit(t *testing.T) {
-	inv := &fakeInvoker{}
-	s := &Subscription{
-		limit:      5,
-		invocation: inv,
-		connection: &fakeConnector{},
-		authentic:  true,
-	}
+	inv := &fakeCaller{}
+	s := &Subscription{remote: inv}
 
 	result, err := s.RefreshContext(context.Background(), "sub-a", "sub-b")
 
 	require.NoError(t, err)
 	require.NotNil(t, result)
 
+	seen := map[string]bool{}
 	for i := 0; i < 2; i++ {
 		r := <-result
 		require.NotEmpty(t, r.Subscription())
+		seen[r.Subscription()] = true
+		require.Equal(t, StatusOK, r.Status())
+		require.Nil(t, r.Error())
 	}
-
-	require.Equal(t, 2, inv.calls)
+	require.True(t, seen["sub-a"])
+	require.True(t, seen["sub-b"])
+	require.Len(t, inv.queries, 2)
 }
 
-// Test_Subscription_RefreshContext_Uninitialized_Unit tests refreshing when uninitialized.
-func Test_Subscription_RefreshContext_Uninitialized_Unit(t *testing.T) {
-	s := &Subscription{
-		authentic: false,
-	}
+// Test_Subscription_RefreshContext_QueryError tests that a query failure
+// delivers a Result with StatusFailure and the wrapped error.
+func Test_Subscription_RefreshContext_QueryError_Unit(t *testing.T) {
+	boom := errors.New("script failed")
+	inv := &fakeCaller{err: boom}
+	s := &Subscription{remote: inv}
 
 	result, err := s.RefreshContext(context.Background(), "my-sub")
 
-	require.ErrorIs(t, err, ErrNotInitialized)
-	require.Nil(t, result)
-}
+	require.NoError(t, err)
+	require.NotNil(t, result)
 
-// Test_Subscription_StartContext_Success_Unit tests successful start context.
-func Test_Subscription_StartContext_Success_Unit(t *testing.T) {
-	inv := &fakeInvoker{
-		code: 0,
-	}
-	s := &Subscription{
-		limit:      5,
-		invocation: inv,
-		connection: &fakeConnector{},
-		authentic:  true,
-	}
-
-	result := s.startContext(context.Background(), []string{"lua", "/usr/share/passwall2/subscribe.lua", "start", "my-sub"}, "my-sub")
-
-	require.Equal(t, "my-sub", result.Subscription())
-	require.Equal(t, StatusOK, result.Status())
-	require.Nil(t, result.Error())
-}
-
-// Test_Subscription_StartContext_NotInstalled_Unit tests failure when binary is missing.
-func Test_Subscription_StartContext_NotInstalled_Unit(t *testing.T) {
-	inv := &fakeInvoker{
-		code: 127,
-		err:  errors.New("exit status 127"),
-	}
-	s := &Subscription{
-		limit:      5,
-		invocation: inv,
-		connection: &fakeConnector{},
-		authentic:  true,
-	}
-
-	result := s.startContext(context.Background(), []string{"lua", "/usr/share/passwall2/subscribe.lua", "start", "my-sub"}, "my-sub")
-
-	require.Equal(t, "my-sub", result.Subscription())
-	require.Equal(t, StatusFailure, result.Status())
-	require.ErrorIs(t, result.Error(), ErrNotInstalled)
-}
-
-// Test_Subscription_StartContext_ConnectionUnavailable_Unit tests failure on connection error.
-func Test_Subscription_StartContext_ConnectionUnavailable_Unit(t *testing.T) {
-	inv := &fakeInvoker{
-		code: 255,
-		err:  errors.New("connection closed"),
-	}
-	s := &Subscription{
-		limit:      5,
-		invocation: inv,
-		connection: &fakeConnector{},
-		authentic:  true,
-	}
-
-	result := s.startContext(context.Background(), []string{"lua", "/usr/share/passwall2/subscribe.lua", "start", "my-sub"}, "my-sub")
-
-	require.Equal(t, "my-sub", result.Subscription())
-	require.Equal(t, StatusFailure, result.Status())
-	require.ErrorIs(t, result.Error(), ErrConnectionUnavailable)
-}
-
-// Test_Subscription_StartContext_Failure_Unit tests generic failure.
-func Test_Subscription_StartContext_Failure_Unit(t *testing.T) {
-	inv := &fakeInvoker{
-		code: 1,
-		err:  errors.New("some error"),
-	}
-	s := &Subscription{
-		limit:      5,
-		invocation: inv,
-		connection: &fakeConnector{},
-		authentic:  true,
-	}
-
-	result := s.startContext(context.Background(), []string{"lua", "/usr/share/passwall2/subscribe.lua", "start", "my-sub"}, "my-sub")
-
-	require.Equal(t, "my-sub", result.Subscription())
-	require.Equal(t, StatusFailure, result.Status())
-	require.Error(t, result.Error())
+	r := <-result
+	require.Equal(t, "my-sub", r.Subscription())
+	require.Equal(t, StatusFailure, r.Status())
+	require.ErrorIs(t, r.Error(), boom)
 }
