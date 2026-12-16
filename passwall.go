@@ -337,7 +337,7 @@ func (p *Passwall) RefreshContext(ctx context.Context, subscription ...Subscript
 		return nil, err
 	}
 	if results == nil {
-		return nil, fmt.Errorf("passwall: states channel is unusable")
+		return nil, fmt.Errorf("passwall: results channel is unusable")
 	}
 
 	out := make(chan Subscription, len(subscription))
