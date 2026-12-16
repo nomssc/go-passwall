@@ -1,5 +1,11 @@
-// Package gopasswall provides a Go client for Passwall2, the proxy service for
-// OpenWrt. A Passwall talks to a router over SSH or runs commands locally, and
+//                                  ____
+//    ___  ___ ____ ____    _____ _/ / /
+//   / _ \/ _ `(_-<(_-< |/|/ / _ `/ / /
+//  / .__/\_,_/___/___/__,__/\_,_/_/_/
+// /_/
+
+// Package go-passwall provides a Go client for Passwall2, the proxy service for
+// OpenWrt. A [Passwall] talks to a router remotely or runs commands locally, and
 // exposes nodes, subscriptions, reachability measurements, and service
 // lifecycle control.
 package gopasswall
