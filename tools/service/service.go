@@ -189,6 +189,11 @@ func (s *Service) Close() error {
 	return nil
 }
 
+// LeadNode is a no Context variation of [Service.LeadNodeContext].
+func (s *Service) LeadNode() (Node, error) {
+	return s.LeadNodeContext(context.Background())
+}
+
 // LeadNodeContext returns the node currently selected as the lead node. When
 // the lead node is set to direct connection, an empty Node is returned.
 func (s *Service) LeadNodeContext(ctx context.Context) (Node, error) {
@@ -219,6 +224,11 @@ func (s *Service) LeadNodeContext(ctx context.Context) (Node, error) {
 
 		return node, nil
 	}
+}
+
+// ChangeLeadNode is a no Context variation of [Service.ChangeLeadNodeContext].
+func (s *Service) ChangeLeadNode(id string) error {
+	return s.ChangeLeadNodeContext(context.Background(), id)
 }
 
 // ChangeLeadNodeContext makes the node with the given ID the lead node and
@@ -292,6 +302,11 @@ func (s *Service) revertChangesContext(ctx context.Context, path ...string) erro
 	return nil
 }
 
+// AllNodes is a no Context variation of [Service.AllNodesContext].
+func (s *Service) AllNodes() (NodeList, error) {
+	return s.AllNodesContext(context.Background())
+}
+
 // AllNodesContext returns every node defined in the Passwall2 configuration.
 // It returns [ErrCantConvert] when the configuration holds no nodes.
 func (s *Service) AllNodesContext(ctx context.Context) (NodeList, error) {
@@ -306,6 +321,11 @@ func (s *Service) AllNodesContext(ctx context.Context) (NodeList, error) {
 	}
 
 	return nodes, nil
+}
+
+// AllSubscriptions is a no Context variation of [Service.AllSubscriptionsContext].
+func (s *Service) AllSubscriptions() (SubscriptionList, error) {
+	return s.AllSubscriptionsContext(context.Background())
 }
 
 // AllSubscriptionsContext returns every subscription defined in the Passwall2
@@ -325,6 +345,11 @@ func (s *Service) AllSubscriptionsContext(ctx context.Context) (SubscriptionList
 	return subscriptions, nil
 }
 
+// Start is a no Context variation of [Service.StartContext].
+func (s *Service) Start() error {
+	return s.StartContext(context.Background())
+}
+
 // StartContext starts the Passwall2 service.
 func (s *Service) StartContext(ctx context.Context) error {
 	err := s.control.StartContext(ctx)
@@ -333,6 +358,11 @@ func (s *Service) StartContext(ctx context.Context) error {
 	}
 
 	return nil
+}
+
+// Stop is a no Context variation of [Service.StopContext].
+func (s *Service) Stop() error {
+	return s.StopContext(context.Background())
 }
 
 // StopContext stops the Passwall2 service.
@@ -345,6 +375,11 @@ func (s *Service) StopContext(ctx context.Context) error {
 	return nil
 }
 
+// Restart is a no Context variation of [Service.RestartContext].
+func (s *Service) Restart() error {
+	return s.RestartContext(context.Background())
+}
+
 // RestartContext restarts the Passwall2 service.
 func (s *Service) RestartContext(ctx context.Context) error {
 	err := s.control.RestartContext(ctx)
@@ -355,6 +390,11 @@ func (s *Service) RestartContext(ctx context.Context) error {
 	return nil
 }
 
+// Enable is a no Context variation of [Service.EnableContext].
+func (s *Service) Enable() error {
+	return s.EnableContext(context.Background())
+}
+
 // EnableContext enables the Passwall2 service to run on startup.
 func (s *Service) EnableContext(ctx context.Context) error {
 	err := s.control.EnableContext(ctx)
@@ -363,6 +403,11 @@ func (s *Service) EnableContext(ctx context.Context) error {
 	}
 
 	return nil
+}
+
+// Disable is a no Context variation of [Service.DisableContext].
+func (s *Service) Disable() error {
+	return s.DisableContext(context.Background())
 }
 
 // DisableContext prevents the Passwall2 service from running on startup.

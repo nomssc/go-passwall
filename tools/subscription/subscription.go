@@ -130,6 +130,11 @@ func (s *Subscription) Close() error {
 	return nil
 }
 
+// Refresh is a no Context variation of [Subscription.RefreshContext].
+func (s *Subscription) Refresh(id ...string) (<-chan Result, error) {
+	return s.RefreshContext(context.Background(), id...)
+}
+
 // RefreshContext updates the subscriptions with the given IDs and streams one
 // Result per subscription on the returned channel. The channel is closed once
 // every update has been delivered or ctx is done. At least one ID is required.
