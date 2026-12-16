@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-// Node is a single PassWall2 node.
+// A Node represents a single PassWall2 node.
 type Node struct {
 	id       string
 	name     string
@@ -13,12 +13,14 @@ type Node struct {
 	group    string
 }
 
-// PresetClose and PresetDirect are preset nodes used as lead node targets.
+// PresetClose and PresetDirect are preset node ID strings used as lead node
+// targets.
 var (
-	// PresetClose is the pseudo-node that disables proxying.
-	PresetClose = Node{id: "_close"}
-	// PresetDirect is the pseudo-node that connects directly, without a proxy.
-	PresetDirect = Node{id: "_direct"}
+	// PresetClose is the node ID string that disables proxying.
+	PresetClose = "_close"
+	// PresetDirect is the node ID string that connects directly, without a
+	// proxy.
+	PresetDirect = "_direct"
 )
 
 // ID returns the node's UCI section ID, or the preset ID.

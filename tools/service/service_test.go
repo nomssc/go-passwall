@@ -140,7 +140,7 @@ func Test_Service_LeadNodeContext_PresetDirect_Unit(t *testing.T) {
 	node, err := s.LeadNodeContext(context.Background())
 
 	require.NoError(t, err)
-	require.Equal(t, "_direct", node.ID())
+	require.Equal(t, "", node.ID())
 	require.Equal(t, "", node.Name())
 	require.Equal(t, "", node.Protocol())
 	require.Equal(t, "", node.Group())
@@ -169,6 +169,17 @@ func Test_Service_ChangeLeadNodeContext_PresetClose_Unit(t *testing.T) {
 	err := s.ChangeLeadNodeContext(context.Background(), PresetClose)
 
 	require.NoError(t, err)
+}
+
+func Test_Service_ChangeLeadNodeContext_BlankID_Unit(t *testing.T) {
+	s := newService()
+	ctrl := &fakeController{}
+	s.control = ctrl
+
+	err := s.ChangeLeadNodeContext(context.Background(), "   ")
+
+	require.ErrorIs(t, err, ErrInvalidArgument)
+	require.ErrorIs(t, err, ErrMalformedID)
 }
 
 func Test_Service_StartContext_Unit(t *testing.T) {

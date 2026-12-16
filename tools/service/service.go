@@ -24,15 +24,14 @@ const (
 	target = "passwall2"
 )
 
-// ErrInvalidArgument, ErrMalformedNode and ErrCantConvert are sentinel
+// ErrInvalidArgument, ErrMalformedID and ErrCantConvert are sentinel
 // errors returned by this package.
 var (
 	// ErrInvalidArgument is returned when an argument is empty or otherwise
 	// unusable.
 	ErrInvalidArgument = errors.New("service: invalid argument")
-	// ErrMalformedNode is returned when a Node was not produced by this
-	// package.
-	ErrMalformedNode = errors.New("malformed node")
+	// ErrMalformedID is returned when a node ID is blank.
+	ErrMalformedID = errors.New("malformed id")
 
 	// ErrCantConvert is returned when UCI configuration cannot be mapped to a
 	// Node or NodeList.
@@ -56,7 +55,7 @@ var (
 )
 
 // Configuerer is the subset of the UCI client used to read and modify
-// PassWall2 configuration.
+// Passwall2 configuration.
 type Configuerer interface {
 	// CommitContext persists pending changes below path.
 	CommitContext(ctx context.Context, path ...string) error
@@ -78,7 +77,7 @@ type Configuerer interface {
 	GetContext(ctx context.Context, path ...string) ([]string, error)
 }
 
-// Controller is the subset of the init.d client used to control the PassWall2
+// Controller is the subset of the init.d client used to control the Passwall2
 // service.
 type Controller interface {
 	// StartContext starts the service.
@@ -148,7 +147,7 @@ func NewSSH(config SSHConfig) (*SSH, error) {
 	return &SSH{SSH: r}, nil
 }
 
-// Service provides access to PassWall2 configuration and lifecycle on a host.
+// Service provides access to Passwall2 configuration and lifecycle on a host.
 // The zero value is not usable; create one with [New].
 type Service struct {
 	config  Configuerer
@@ -157,7 +156,7 @@ type Service struct {
 	remote Caller
 }
 
-// New returns a Service that reads and writes PassWall2 configuration and
+// New returns a Service that reads and writes Passwall2 configuration and
 // controls the passwall2 init.d service on the host reached through the
 // given caller. If no caller is provided, a default connection is used.
 func New(remote ...Caller) *Service {
@@ -191,7 +190,7 @@ func (s *Service) Close() error {
 }
 
 // LeadNodeContext returns the node currently selected as the lead node. When
-// the lead node is set to direct connection, [PresetDirect] is returned.
+// the lead node is set to direct connection, an empty Node is returned.
 func (s *Service) LeadNodeContext(ctx context.Context) (Node, error) {
 	path := []string{"@global[0]", "node"}
 
@@ -203,8 +202,8 @@ func (s *Service) LeadNodeContext(ctx context.Context) (Node, error) {
 	id := strings.Join(list, "")
 
 	switch id {
-	case PresetDirect.id:
-		return PresetDirect, nil
+	case PresetDirect:
+		return Node{}, nil
 	default:
 		config, err := s.config.ShowContext(ctx, id)
 		if err != nil {
@@ -222,14 +221,18 @@ func (s *Service) LeadNodeContext(ctx context.Context) (Node, error) {
 	}
 }
 
-// ChangeLeadNodeContext makes next the lead node and restarts the service.
-// Passing [PresetClose] clears the selection. If committing or restarting
-// fails, the change is reverted and the service is restarted again. next must
-// be a [Node] produced by this package.
-func (s *Service) ChangeLeadNodeContext(ctx context.Context, next Node) (err error) {
+// ChangeLeadNodeContext makes the node with the given ID the lead node and
+// restarts the service. Passing [PresetClose] clears the selection. If
+// committing or restarting fails, the change is reverted and the service is
+// restarted again. id must be a node ID produced by this package.
+func (s *Service) ChangeLeadNodeContext(ctx context.Context, id string) (err error) {
+	if strings.TrimSpace(id) == "" {
+		return fmt.Errorf("%w, %w", ErrInvalidArgument, ErrMalformedID)
+	}
+
 	path := []string{"@global[0]", "node"}
 
-	switch next {
+	switch id {
 	case PresetClose:
 		err := s.config.DeleteContext(ctx, path...)
 		if err != nil {
@@ -238,7 +241,7 @@ func (s *Service) ChangeLeadNodeContext(ctx context.Context, next Node) (err err
 	case PresetDirect:
 		fallthrough
 	default:
-		err := s.config.SetContext(ctx, next.ID(), path...)
+		err := s.config.SetContext(ctx, id, path...)
 		if err != nil {
 			return err
 		}
@@ -289,7 +292,7 @@ func (s *Service) revertChangesContext(ctx context.Context, path ...string) erro
 	return nil
 }
 
-// AllNodesContext returns every node defined in the PassWall2 configuration.
+// AllNodesContext returns every node defined in the Passwall2 configuration.
 // It returns [ErrCantConvert] when the configuration holds no nodes.
 func (s *Service) AllNodesContext(ctx context.Context) (NodeList, error) {
 	config, err := s.config.ShowContext(ctx)
@@ -305,7 +308,7 @@ func (s *Service) AllNodesContext(ctx context.Context) (NodeList, error) {
 	return nodes, nil
 }
 
-// AllSubscriptionsContext returns every subscription defined in the PassWall2
+// AllSubscriptionsContext returns every subscription defined in the Passwall2
 // configuration. It returns [ErrCantConvert] when the configuration holds no
 // subscriptions.
 func (s *Service) AllSubscriptionsContext(ctx context.Context) (SubscriptionList, error) {
@@ -342,7 +345,7 @@ func (s *Service) StopContext(ctx context.Context) error {
 	return nil
 }
 
-// RestartContext restarts the PassWall2 service.
+// RestartContext restarts the Passwall2 service.
 func (s *Service) RestartContext(ctx context.Context) error {
 	err := s.control.RestartContext(ctx)
 	if err != nil {
@@ -352,7 +355,7 @@ func (s *Service) RestartContext(ctx context.Context) error {
 	return nil
 }
 
-// EnableContext enables the PassWall2 service to run on startup.
+// EnableContext enables the Passwall2 service to run on startup.
 func (s *Service) EnableContext(ctx context.Context) error {
 	err := s.control.EnableContext(ctx)
 	if err != nil {
@@ -362,7 +365,7 @@ func (s *Service) EnableContext(ctx context.Context) error {
 	return nil
 }
 
-// DisableContext prevents the PassWall2 service from running on startup.
+// DisableContext prevents the Passwall2 service from running on startup.
 func (s *Service) DisableContext(ctx context.Context) error {
 	err := s.control.DisableContext(ctx)
 	if err != nil {
