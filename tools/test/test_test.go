@@ -8,47 +8,54 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// fakeInvoker implements the test Invoker.
-type fakeInvoker struct {
-	calls     int
-	ctx       context.Context
-	command   string
-	arguments []string
-	out       string
-	code      int
-	err       error
-}
-
-func (m *fakeInvoker) ProcessContext(ctx context.Context, command string, arguments ...string) (string, int, error) {
-	m.calls++
-	m.ctx = ctx
-	m.command = command
-	m.arguments = append([]string(nil), arguments...)
-	return m.out, m.code, m.err
-}
-
-// fakeConnector implements the test Connector.
-type fakeConnector struct {
-	route      []string
-	routeCalls int
-	closed     bool
-	closeErr   error
-}
-
-func (m *fakeConnector) Route() []string                           { m.routeCalls++; return m.route }
-func (m *fakeConnector) Close() error                              { m.closed = true; return m.closeErr }
-func (m *fakeConnector) PrepareRemote(arguments []string) []string { return arguments }
-
-// Test_Test_Close_Unit tests closing the test runner.
-func Test_Test_Close_Unit(t *testing.T) {
-	conn := &fakeConnector{}
-	s := &Test{
-		limit:      5,
-		invocation: &fakeInvoker{},
-		connection: conn,
-		script:     "/usr/share/passwall2/test.sh",
-		authentic:  true,
+// fakeCaller implements Caller and records each QueryContext invocation.
+type fakeCaller struct {
+	queries []struct {
+		command string
+		args    []string
 	}
+	out      string
+	err      error
+	closed   bool
+	closeErr error
+}
+
+func (m *fakeCaller) Query(command string, arguments []string) (string, error) {
+	return "", nil
+}
+
+func (m *fakeCaller) QueryContext(ctx context.Context, command string, arguments []string) (string, error) {
+	m.queries = append(m.queries, struct {
+		command string
+		args    []string
+	}{command, arguments})
+	if m.err != nil {
+		return "", m.err
+	}
+	return m.out, nil
+}
+
+func (m *fakeCaller) Close() error {
+	m.closed = true
+	return m.closeErr
+}
+
+// defaultOut is the script output returned by fakeCaller on success.
+const defaultOut = "200:5"
+
+// newTest builds a Test with a default fake caller that returns a successful
+// response.
+func newTest(remote ...Caller) *Test {
+	if len(remote) == 0 {
+		remote = []Caller{&fakeCaller{out: defaultOut}}
+	}
+	return New(remote...)
+}
+
+// Test_Test_Close_Unit tests that Close releases the remote caller.
+func Test_Test_Close_Unit(t *testing.T) {
+	conn := &fakeCaller{}
+	s := &Test{remote: conn}
 
 	err := s.Close()
 
@@ -56,29 +63,21 @@ func Test_Test_Close_Unit(t *testing.T) {
 	require.True(t, conn.closed)
 }
 
-// Test_Test_Close_Uninitialized_Unit tests closing an uninitialized test runner.
-func Test_Test_Close_Uninitialized_Unit(t *testing.T) {
-	conn := &fakeConnector{}
-	s := &Test{
-		connection: conn,
-		authentic:  false,
-	}
+// Test_Test_Close_RemoteError tests that Close propagates a remote close
+// error and still marks the caller closed.
+func Test_Test_Close_RemoteError_Unit(t *testing.T) {
+	conn := &fakeCaller{closeErr: errors.New("boom")}
+	s := &Test{remote: conn}
 
 	err := s.Close()
 
-	require.ErrorIs(t, err, ErrNotInitialized)
-	require.False(t, conn.closed)
+	require.ErrorIs(t, err, conn.closeErr)
+	require.True(t, conn.closed)
 }
 
-// Test_Test_PingURLContext_NoIDs_Unit tests no IDs.
+// Test_Test_PingURLContext_NoIDs tests that no IDs returns an error.
 func Test_Test_PingURLContext_NoIDs_Unit(t *testing.T) {
-	s := &Test{
-		limit:      5,
-		invocation: &fakeInvoker{},
-		connection: &fakeConnector{},
-		script:     "/usr/share/passwall2/test.sh",
-		authentic:  true,
-	}
+	s := &Test{remote: &fakeCaller{}}
 
 	result, err := s.PingURLContext(context.Background())
 
@@ -87,15 +86,10 @@ func Test_Test_PingURLContext_NoIDs_Unit(t *testing.T) {
 	require.Nil(t, result)
 }
 
-// Test_Test_PingURLContext_BlankID_Unit tests a blank ID.
+// Test_Test_PingURLContext_BlankID tests that an invalid ID returns an
+// error.
 func Test_Test_PingURLContext_BlankID_Unit(t *testing.T) {
-	s := &Test{
-		limit:      5,
-		invocation: &fakeInvoker{},
-		connection: &fakeConnector{},
-		script:     "/usr/share/passwall2/test.sh",
-		authentic:  true,
-	}
+	s := &Test{remote: &fakeCaller{}}
 
 	result, err := s.PingURLContext(context.Background(), "  ")
 
@@ -104,164 +98,82 @@ func Test_Test_PingURLContext_BlankID_Unit(t *testing.T) {
 	require.Nil(t, result)
 }
 
-// Test_Test_PingURLContext_Single_Unit tests a single ping.
+// Test_Test_PingURLContext_Single tests measuring a single node delivers one
+// State with StatusOK.
 func Test_Test_PingURLContext_Single_Unit(t *testing.T) {
-	inv := &fakeInvoker{
-		out: "200:5",
-	}
-	s := &Test{
-		limit:      5,
-		invocation: inv,
-		connection: &fakeConnector{},
-		script:     "/usr/share/passwall2/test.sh",
-		authentic:  true,
-	}
+	inv := &fakeCaller{out: defaultOut}
+	s := &Test{remote: inv}
 
-	result, err := s.PingURLContext(context.Background(), "node-1")
+	result, err := s.PingURLContext(context.Background(), "node1")
 
 	require.NoError(t, err)
 	require.NotNil(t, result)
 
 	r := <-result
-	require.Equal(t, "node-1", r.Proxy())
+	require.Equal(t, "node1", r.Proxy())
 	require.Equal(t, StatusOK, r.Status())
 	require.Nil(t, r.Error())
+
+	require.Len(t, inv.queries, 1)
+	require.Equal(t, script, inv.queries[0].command)
+	require.Equal(t, []string{strategy, "node1"}, inv.queries[0].args)
 }
 
-// Test_Test_PingURLContext_Multiple_Unit tests multiple pings.
+// Test_Test_PingURLContext_Multiple tests measuring multiple nodes delivers
+// one State per ID.
 func Test_Test_PingURLContext_Multiple_Unit(t *testing.T) {
-	inv := &fakeInvoker{
-		out: "200:5",
-	}
-	s := &Test{
-		limit:      5,
-		invocation: inv,
-		connection: &fakeConnector{},
-		script:     "/usr/share/passwall2/test.sh",
-		authentic:  true,
-	}
+	inv := &fakeCaller{out: defaultOut}
+	s := &Test{remote: inv}
 
-	result, err := s.PingURLContext(context.Background(), "node-1", "node-2")
+	result, err := s.PingURLContext(context.Background(), "node1", "node2")
 
 	require.NoError(t, err)
 	require.NotNil(t, result)
 
+	seen := map[string]bool{}
 	for i := 0; i < 2; i++ {
 		r := <-result
 		require.NotEmpty(t, r.Proxy())
+		seen[r.Proxy()] = true
+		require.Equal(t, StatusOK, r.Status())
+		require.Nil(t, r.Error())
 	}
+	require.True(t, seen["node1"])
+	require.True(t, seen["node2"])
+	require.Len(t, inv.queries, 2)
 }
 
-// Test_Test_PingURLContext_Uninitialized_Unit tests uninitialized.
-func Test_Test_PingURLContext_Uninitialized_Unit(t *testing.T) {
-	s := &Test{
-		authentic: false,
-	}
+// Test_Test_PingURLContext_QueryError tests that a query failure delivers a
+// State with StatusFailure and the wrapped error.
+func Test_Test_PingURLContext_QueryError_Unit(t *testing.T) {
+	boom := errors.New("script failed")
+	inv := &fakeCaller{err: boom}
+	s := &Test{remote: inv}
 
-	result, err := s.PingURLContext(context.Background(), "node-1")
+	result, err := s.PingURLContext(context.Background(), "node1")
 
-	require.ErrorIs(t, err, ErrNotInitialized)
-	require.Nil(t, result)
+	require.NoError(t, err)
+	require.NotNil(t, result)
+
+	r := <-result
+	require.Equal(t, "node1", r.Proxy())
+	require.Equal(t, StatusFailure, r.Status())
+	require.ErrorIs(t, r.Error(), boom)
 }
 
-// Test_Test_MeasureContext_Success_Unit tests measuring a successful response.
-func Test_Test_MeasureContext_Success_Unit(t *testing.T) {
-	inv := &fakeInvoker{
-		out: "200:5",
-	}
-	s := &Test{
-		limit:      5,
-		invocation: inv,
-		connection: &fakeConnector{},
-		script:     "/usr/share/passwall2/test.sh",
-		authentic:  true,
-	}
+// Test_Test_PingURLContext_CantConvert tests that unparseable script output
+// delivers a State with StatusFailure and ErrCantConvert.
+func Test_Test_PingURLContext_CantConvert_Unit(t *testing.T) {
+	inv := &fakeCaller{out: "not-a-state"}
+	s := &Test{remote: inv}
 
-	state := s.measureContext(context.Background(), []string{"sh", "-c", "echo 200:5"}, "node-1")
+	result, err := s.PingURLContext(context.Background(), "node1")
 
-	require.Equal(t, "node-1", state.Proxy())
-	require.Equal(t, StatusOK, state.Status())
-	require.Nil(t, state.Error())
-}
+	require.NoError(t, err)
+	require.NotNil(t, result)
 
-// Test_Test_MeasureContext_TimedOut_Unit tests a timed-out response.
-func Test_Test_MeasureContext_TimedOut_Unit(t *testing.T) {
-	inv := &fakeInvoker{
-		out: "500:5",
-	}
-	s := &Test{
-		limit:      5,
-		invocation: inv,
-		connection: &fakeConnector{},
-		script:     "/usr/share/passwall2/test.sh",
-		authentic:  true,
-	}
-
-	state := s.measureContext(context.Background(), []string{"sh", "-c", "echo 500:5"}, "node-1")
-
-	require.Equal(t, "node-1", state.Proxy())
-	require.Equal(t, StatusFailure, state.Status())
-	require.ErrorIs(t, state.Error(), ErrTimedOut)
-}
-
-// Test_Test_MeasureContext_CantConvert_Unit tests an unparseable response.
-func Test_Test_MeasureContext_CantConvert_Unit(t *testing.T) {
-	inv := &fakeInvoker{
-		out: "not-a-state",
-	}
-	s := &Test{
-		limit:      5,
-		invocation: inv,
-		connection: &fakeConnector{},
-		script:     "/usr/share/passwall2/test.sh",
-		authentic:  true,
-	}
-
-	state := s.measureContext(context.Background(), []string{"sh", "-c", "echo not-a-state"}, "node-1")
-
-	require.Equal(t, "node-1", state.Proxy())
-	require.Equal(t, StatusFailure, state.Status())
-	require.ErrorIs(t, state.Error(), ErrCantConvert)
-}
-
-// Test_Test_MeasureContext_NotInstalled_Unit tests invocation failure with code 127.
-func Test_Test_MeasureContext_NotInstalled_Unit(t *testing.T) {
-	inv := &fakeInvoker{
-		code: 127,
-		err:  errors.New("exit status 127"),
-	}
-	s := &Test{
-		limit:      5,
-		invocation: inv,
-		connection: &fakeConnector{},
-		script:     "/usr/share/passwall2/test.sh",
-		authentic:  true,
-	}
-
-	state := s.measureContext(context.Background(), []string{"sh", "-c", "exit 127"}, "node-1")
-
-	require.Equal(t, "node-1", state.Proxy())
-	require.Equal(t, StatusFailure, state.Status())
-	require.ErrorIs(t, state.Error(), ErrNotInstalled)
-}
-
-// Test_Test_MeasureContext_ConnectionUnavailable_Unit tests invocation failure with code 255.
-func Test_Test_MeasureContext_ConnectionUnavailable_Unit(t *testing.T) {
-	inv := &fakeInvoker{
-		code: 255,
-		err:  errors.New("connection closed"),
-	}
-	s := &Test{
-		limit:      5,
-		invocation: inv,
-		connection: &fakeConnector{},
-		script:     "/usr/share/passwall2/test.sh",
-		authentic:  true,
-	}
-
-	state := s.measureContext(context.Background(), []string{"sh", "-c", "exit 255"}, "node-1")
-
-	require.Equal(t, "node-1", state.Proxy())
-	require.Equal(t, StatusFailure, state.Status())
-	require.ErrorIs(t, state.Error(), ErrConnectionUnavailable)
+	r := <-result
+	require.Equal(t, "node1", r.Proxy())
+	require.Equal(t, StatusFailure, r.Status())
+	require.ErrorIs(t, r.Error(), ErrCantConvert)
 }

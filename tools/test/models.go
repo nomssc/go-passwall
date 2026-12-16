@@ -4,6 +4,8 @@ import (
 	"time"
 )
 
+// StatusOK and StatusFailure report whether measuring a single node succeeded
+// or failed.
 const (
 	// StatusOK reports that the node answered successfully.
 	StatusOK int = iota
