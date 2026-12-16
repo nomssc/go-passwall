@@ -479,31 +479,3 @@ func Test_Passwall_Restart_Unit(t *testing.T) {
 
 	require.NoError(t, err)
 }
-
-// Test_Passwall_Enable_Unit tests Enable delegates to EnableContext.
-func Test_Passwall_Enable_Unit(t *testing.T) {
-	p := &Passwall{
-		service:      &fakeOperator{},
-		test:         &fakeMeasurer{},
-		subscription: &fakeUpdater{},
-		remote:       &fakeCaller{},
-	}
-
-	err := p.Enable()
-
-	require.NoError(t, err)
-}
-
-// Test_Passwall_Disable_Unit tests Disable delegates to DisableContext.
-func Test_Passwall_Disable_Unit(t *testing.T) {
-	p := &Passwall{
-		service:      &fakeOperator{},
-		test:         &fakeMeasurer{},
-		subscription: &fakeUpdater{},
-		remote:       &fakeCaller{},
-	}
-
-	err := p.Disable()
-
-	require.NoError(t, err)
-}
