@@ -4,21 +4,20 @@ import (
 	"testing"
 	"time"
 
-	"github.com/stretchr/testify/require"
 	"github.com/nomssc/go-passwall/tools/service"
+	"github.com/stretchr/testify/require"
 )
 
 func Test_Node_Unit(t *testing.T) {
 	node := Node{
-		id:        "node-1",
-		name:      "My Node",
-		protocol:  "ssh",
-		group:     "default",
-		status:    StatusOK,
-		delay:     5 * time.Second,
-		code:      200,
-		data:      service.Node{},
-		authentic: true,
+		id:       "node-1",
+		name:     "My Node",
+		protocol: "ssh",
+		group:    "default",
+		status:   StatusOK,
+		delay:    5 * time.Second,
+		code:     200,
+		data:     service.Node{},
 	}
 
 	require.Equal(t, "node-1", node.ID())
@@ -29,27 +28,23 @@ func Test_Node_Unit(t *testing.T) {
 	require.Nil(t, node.Error())
 	require.Equal(t, 5*time.Second, node.Delay())
 	require.Equal(t, 200, node.Code())
-	require.True(t, node.authentic)
 }
 
 func Test_Presets_Unit(t *testing.T) {
-	require.Equal(t, "_close", PresetNodeClose.ID())
-	require.True(t, PresetNodeClose.authentic)
-	require.Equal(t, service.PresetClose.ID(), PresetNodeClose.ID())
+	require.Equal(t, "_close", PresetNodeClose)
+	require.Equal(t, service.PresetClose, PresetNodeClose)
 
-	require.Equal(t, "_direct", PresetNodeDirect.ID())
-	require.True(t, PresetNodeDirect.authentic)
-	require.Equal(t, service.PresetDirect.ID(), PresetNodeDirect.ID())
+	require.Equal(t, "_direct", PresetNodeDirect)
+	require.Equal(t, service.PresetDirect, PresetNodeDirect)
 }
 
 func Test_NodeList_Unit(t *testing.T) {
 	list := NodeList{
 		nodes: []Node{
-			{id: "node-1", group: "default", authentic: true},
-			{id: "node-2", group: "vpn", authentic: true},
-			{id: "node-3", group: "default", authentic: true},
+			{id: "node-1", group: "default"},
+			{id: "node-2", group: "vpn"},
+			{id: "node-3", group: "default"},
 		},
-		authentic: true,
 	}
 
 	all := list.All()
@@ -84,27 +79,24 @@ func Test_NodeList_Unit(t *testing.T) {
 
 func Test_Subscription_Unit(t *testing.T) {
 	sub := Subscription{
-		id:        "sub-1",
-		name:      "My Sub",
-		status:    StatusOK,
-		data:      service.Subscription{},
-		authentic: true,
+		id:     "sub-1",
+		name:   "My Sub",
+		status: StatusOK,
+		data:   service.Subscription{},
 	}
 
 	require.Equal(t, "sub-1", sub.ID())
 	require.Equal(t, "My Sub", sub.Name())
 	require.Equal(t, StatusOK, sub.Status())
 	require.Nil(t, sub.Error())
-	require.True(t, sub.authentic)
 }
 
 func Test_SubscriptionList_Unit(t *testing.T) {
 	list := SubscriptionList{
 		subscriptions: []Subscription{
-			{id: "sub-1", name: "One", status: StatusOK, data: service.Subscription{}, authentic: true},
-			{id: "sub-2", name: "Two", status: StatusFailure, data: service.Subscription{}, authentic: true},
+			{id: "sub-1", name: "One", status: StatusOK, data: service.Subscription{}},
+			{id: "sub-2", name: "Two", status: StatusFailure, data: service.Subscription{}},
 		},
-		authentic: true,
 	}
 
 	all := list.All()

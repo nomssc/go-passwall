@@ -95,19 +95,19 @@ func Test_Subscription_RefreshContext_Single_Unit(t *testing.T) {
 	inv := &fakeCaller{}
 	s := &Subscription{remote: inv}
 
-	result, err := s.RefreshContext(context.Background(), "my-sub")
+	result, err := s.RefreshContext(context.Background(), "mysub")
 
 	require.NoError(t, err)
 	require.NotNil(t, result)
 
 	r := <-result
-	require.Equal(t, "my-sub", r.Subscription())
+	require.Equal(t, "mysub", r.Subscription())
 	require.Equal(t, StatusOK, r.Status())
 	require.Nil(t, r.Error())
 
 	require.Len(t, inv.queries, 1)
 	require.Equal(t, binary, inv.queries[0].command)
-	require.Equal(t, []string{script, "start", "my-sub"}, inv.queries[0].args)
+	require.Equal(t, []string{script, "start", "mysub"}, inv.queries[0].args)
 }
 
 // Test_Subscription_RefreshContext_Multiple tests refreshing multiple
@@ -116,7 +116,7 @@ func Test_Subscription_RefreshContext_Multiple_Unit(t *testing.T) {
 	inv := &fakeCaller{}
 	s := &Subscription{remote: inv}
 
-	result, err := s.RefreshContext(context.Background(), "sub-a", "sub-b")
+	result, err := s.RefreshContext(context.Background(), "suba", "subb")
 
 	require.NoError(t, err)
 	require.NotNil(t, result)
@@ -129,8 +129,8 @@ func Test_Subscription_RefreshContext_Multiple_Unit(t *testing.T) {
 		require.Equal(t, StatusOK, r.Status())
 		require.Nil(t, r.Error())
 	}
-	require.True(t, seen["sub-a"])
-	require.True(t, seen["sub-b"])
+	require.True(t, seen["suba"])
+	require.True(t, seen["subb"])
 	require.Len(t, inv.queries, 2)
 }
 
@@ -141,13 +141,13 @@ func Test_Subscription_RefreshContext_QueryError_Unit(t *testing.T) {
 	inv := &fakeCaller{err: boom}
 	s := &Subscription{remote: inv}
 
-	result, err := s.RefreshContext(context.Background(), "my-sub")
+	result, err := s.RefreshContext(context.Background(), "mysub")
 
 	require.NoError(t, err)
 	require.NotNil(t, result)
 
 	r := <-result
-	require.Equal(t, "my-sub", r.Subscription())
+	require.Equal(t, "mysub", r.Subscription())
 	require.Equal(t, StatusFailure, r.Status())
 	require.ErrorIs(t, r.Error(), boom)
 }

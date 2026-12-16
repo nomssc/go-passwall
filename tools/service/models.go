@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-// A Node represents a single PassWall2 node.
+// A Node represents a single Passwall2 node.
 type Node struct {
 	id       string
 	name     string
@@ -105,7 +105,7 @@ func (n NodeList) Count() int {
 	return len(n.nodes)
 }
 
-// Subscription is a PassWall2 subscription entry.
+// Subscription is a Passwall2 subscription entry.
 type Subscription struct {
 	id   string
 	name string

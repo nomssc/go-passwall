@@ -11,8 +11,6 @@ func toNodeList(nodes service.NodeList) NodeList {
 		nodes: make([]Node, 0, nodes.Count()),
 
 		data: nodes,
-
-		authentic: true,
 	}
 
 	for _, node := range nodes.All() {
@@ -30,8 +28,6 @@ func toNode(node service.Node) Node {
 		group:    node.Group(),
 
 		data: node,
-
-		authentic: true,
 	}
 }
 
@@ -40,8 +36,6 @@ func toSubscriptionList(subscriptions service.SubscriptionList) SubscriptionList
 		subscriptions: make([]Subscription, 0, subscriptions.Count()),
 
 		data: subscriptions,
-
-		authentic: true,
 	}
 
 	for _, subscription := range subscriptions.All() {
@@ -50,8 +44,6 @@ func toSubscriptionList(subscriptions service.SubscriptionList) SubscriptionList
 			name: subscription.Name(),
 
 			data: subscription,
-
-			authentic: true,
 		})
 	}
 

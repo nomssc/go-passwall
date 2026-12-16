@@ -325,7 +325,7 @@ func (s *Service) AllSubscriptionsContext(ctx context.Context) (SubscriptionList
 	return subscriptions, nil
 }
 
-// StartContext starts the PassWall2 service.
+// StartContext starts the Passwall2 service.
 func (s *Service) StartContext(ctx context.Context) error {
 	err := s.control.StartContext(ctx)
 	if err != nil {
@@ -335,7 +335,7 @@ func (s *Service) StartContext(ctx context.Context) error {
 	return nil
 }
 
-// StopContext stops the PassWall2 service.
+// StopContext stops the Passwall2 service.
 func (s *Service) StopContext(ctx context.Context) error {
 	err := s.control.StopContext(ctx)
 	if err != nil {
