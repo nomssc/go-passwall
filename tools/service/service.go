@@ -2,11 +2,9 @@
 //   ___ ___  ____ _  __ (_)____ ___
 //  (_-</ -_)/ __/| |/ // // __// -_)
 // /___/\__//_/   |___//_/ \__/ \__/
-//
 
-// Package service manages PassWall2 on an OpenWrt host. It reads and writes
-// PassWall2's UCI configuration and controls the passwall2 service through
-// init.d.
+// Package service manages Passwall2 on an OpenWrt host. It reads and writes
+// UCI configuration and controls the service through init.d.
 package service
 
 import (
@@ -14,17 +12,21 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/nomssc/go-openwrt/initd"
-	"github.com/nomssc/go-openwrt/tools/connection"
+	"github.com/nomssc/go-openwrt/tools/rpc"
 	"github.com/nomssc/go-openwrt/uci"
+	"golang.org/x/crypto/ssh"
 )
 
-var (
-	// ErrNotInitialized is returned when a Service is used without having
-	// been constructed by Open.
-	ErrNotInitialized = errors.New("service: not initialized")
+const (
+	target = "passwall2"
+)
 
+// ErrInvalidArgument, ErrMalformedNode and ErrCantConvert are sentinel
+// errors returned by this package.
+var (
 	// ErrInvalidArgument is returned when an argument is empty or otherwise
 	// unusable.
 	ErrInvalidArgument = errors.New("service: invalid argument")
@@ -37,6 +39,8 @@ var (
 	ErrCantConvert = errors.New("service: can't convert")
 )
 
+// ErrOutOfMemory, ErrBadSyntax, ErrPermissionDenied, ErrDamagedFile and
+// ErrNotFound are UCI errors re-exported by this package.
 var (
 	// ErrOutOfMemory is returned by UCI when the host is out of memory.
 	ErrOutOfMemory = uci.ErrOutOfMemory
@@ -89,85 +93,106 @@ type Controller interface {
 	DisableContext(ctx context.Context) error
 }
 
-// Connector is a transport to the OpenWrt host, such as a local shell or SSH.
-type Connector interface {
-	// Close releases the underlying transport.
+// Caller runs an external command and returns its trimmed standard output.
+// QueryContext must stop the command and wrap [context.Context.Err] when ctx is
+// done. Implementations must be safe for concurrent use.
+type Caller interface {
+	Query(command string, arguments []string) (string, error)
+	QueryContext(ctx context.Context, command string, arguments []string) (string, error)
 	Close() error
-	// Route returns the command prefix that selects the target host.
-	Route() []string
-	// PrepareRemote wraps arguments for execution on the target host.
-	PrepareRemote(arguments []string) []string
-	// ClearSymbols escapes value for safe use in a remote command.
-	ClearSymbols(value string) string
-	// Delimit returns the delimiter used when joining remote arguments.
-	Delimit() string
 }
 
-// ConnectionDefault is a Connector that runs commands on the local host.
-type ConnectionDefault struct {
-	*connection.ConnectionDefault
+// SSHConfig configures an [SSH] caller.
+type SSHConfig struct {
+	// User is the remote login name.
+	User string
+	// Host is the remote host or IP address.
+	Host string
+	// Port is the remote TCP port.
+	Port string
+
+	// Auth lists the authentication methods offered to the server.
+	Auth []ssh.AuthMethod
+
+	// Callback verifies the server host key. It must not be nil.
+	Callback ssh.HostKeyCallback
+
+	// Timeout bounds the initial TCP dial.
+	Timeout time.Duration
 }
 
-// NewConnectionDefault returns a Connector that runs commands locally.
-func NewConnectionDefault() *ConnectionDefault {
-	return &ConnectionDefault{connection.NewConnectionDefault()}
+// SSH is a [Caller] that runs uci commands over an SSH connection. It is safe
+// for concurrent use and must be closed with [rpc.SSH.Close] when no longer
+// needed.
+type SSH struct {
+	*rpc.SSH
 }
 
-// ConnectionSSH is a Connector that runs commands on a host over SSH.
-type ConnectionSSH struct {
-	*connection.ConnectionSSH
-}
+// NewSSH connects to an OpenWrt device over SSH and returns a caller bound to
+// it. The caller must be closed when no longer needed.
+func NewSSH(config SSHConfig) (*SSH, error) {
+	r, err := rpc.NewSSH(rpc.SSHConfig{
+		User: config.User,
+		Host: config.Host,
+		Port: config.Port,
+		Auth: config.Auth,
 
-// NewConnectionSSH returns an SSH Connector for user@address:port that
-// authenticates with key.
-func NewConnectionSSH(user, address string, port int, key string) *ConnectionSSH {
-	return &ConnectionSSH{connection.NewConnectionSSH(user, address, port, key)}
+		Callback: config.Callback,
+
+		Timeout: config.Timeout,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	return &SSH{SSH: r}, nil
 }
 
 // Service provides access to PassWall2 configuration and lifecycle on a host.
-// The zero value is not usable; create one with Open.
+// The zero value is not usable; create one with [New].
 type Service struct {
 	config  Configuerer
 	control Controller
 
-	connection Connector
-
-	authentic bool
+	remote Caller
 }
 
-// Open returns a Service that reads and writes PassWall2 configuration and
-// controls the passwall2 init.d service on the host reached through
-// connection.
-func Open(connection Connector) *Service {
-	target := "passwall2"
+// New returns a Service that reads and writes PassWall2 configuration and
+// controls the passwall2 init.d service on the host reached through the
+// given caller. If no caller is provided, a default connection is used.
+func New(remote ...Caller) *Service {
+	var r Caller
+
+	if len(remote) != 0 {
+		r = remote[0]
+	}
+
+	if r == nil {
+		r = rpc.NewDefault()
+	}
 
 	return &Service{
-		config:  uci.Open(target, connection),
-		control: initd.Open(target, connection),
+		config:  uci.New(target, r),
+		control: initd.New(target, r),
 
-		connection: connection,
-
-		authentic: true,
+		remote: r,
 	}
 }
 
 // Close releases the connection used by the Service. The Service must not be
 // used afterwards.
 func (s *Service) Close() error {
-	if !s.authentic {
-		return ErrNotInitialized
+	err := s.remote.Close()
+	if err != nil {
+		return err
 	}
 
-	return s.connection.Close()
+	return nil
 }
 
-// LeadNodeContext returns the node currently selected as the lead node.
-// Selecting PresetDirect is reported as PresetDirect.
+// LeadNodeContext returns the node currently selected as the lead node. When
+// the lead node is set to direct connection, [PresetDirect] is returned.
 func (s *Service) LeadNodeContext(ctx context.Context) (Node, error) {
-	if !s.authentic {
-		return Node{}, ErrNotInitialized
-	}
-
 	path := []string{"@global[0]", "node"}
 
 	list, err := s.config.GetContext(ctx, path...)
@@ -198,18 +223,10 @@ func (s *Service) LeadNodeContext(ctx context.Context) (Node, error) {
 }
 
 // ChangeLeadNodeContext makes next the lead node and restarts the service.
-// Passing PresetClose clears the selection. If committing or restarting
+// Passing [PresetClose] clears the selection. If committing or restarting
 // fails, the change is reverted and the service is restarted again. next must
-// be a Node produced by this package.
+// be a [Node] produced by this package.
 func (s *Service) ChangeLeadNodeContext(ctx context.Context, next Node) (err error) {
-	if !s.authentic {
-		return ErrNotInitialized
-	}
-
-	if !next.authentic {
-		return fmt.Errorf("%w, %w", ErrInvalidArgument, ErrMalformedNode)
-	}
-
 	path := []string{"@global[0]", "node"}
 
 	switch next {
@@ -273,12 +290,8 @@ func (s *Service) revertChangesContext(ctx context.Context, path ...string) erro
 }
 
 // AllNodesContext returns every node defined in the PassWall2 configuration.
-// It returns ErrCantConvert when the configuration holds no nodes.
+// It returns [ErrCantConvert] when the configuration holds no nodes.
 func (s *Service) AllNodesContext(ctx context.Context) (NodeList, error) {
-	if !s.authentic {
-		return NodeList{}, ErrNotInitialized
-	}
-
 	config, err := s.config.ShowContext(ctx)
 	if err != nil {
 		return NodeList{}, err
@@ -293,13 +306,9 @@ func (s *Service) AllNodesContext(ctx context.Context) (NodeList, error) {
 }
 
 // AllSubscriptionsContext returns every subscription defined in the PassWall2
-// configuration. It returns ErrCantConvert when the configuration holds no
+// configuration. It returns [ErrCantConvert] when the configuration holds no
 // subscriptions.
 func (s *Service) AllSubscriptionsContext(ctx context.Context) (SubscriptionList, error) {
-	if !s.authentic {
-		return SubscriptionList{}, ErrNotInitialized
-	}
-
 	config, err := s.config.ShowContext(ctx)
 	if err != nil {
 		return SubscriptionList{}, err
@@ -315,10 +324,6 @@ func (s *Service) AllSubscriptionsContext(ctx context.Context) (SubscriptionList
 
 // StartContext starts the PassWall2 service.
 func (s *Service) StartContext(ctx context.Context) error {
-	if !s.authentic {
-		return ErrNotInitialized
-	}
-
 	err := s.control.StartContext(ctx)
 	if err != nil {
 		return err
@@ -329,10 +334,6 @@ func (s *Service) StartContext(ctx context.Context) error {
 
 // StopContext stops the PassWall2 service.
 func (s *Service) StopContext(ctx context.Context) error {
-	if !s.authentic {
-		return ErrNotInitialized
-	}
-
 	err := s.control.StopContext(ctx)
 	if err != nil {
 		return err
@@ -343,10 +344,6 @@ func (s *Service) StopContext(ctx context.Context) error {
 
 // RestartContext restarts the PassWall2 service.
 func (s *Service) RestartContext(ctx context.Context) error {
-	if !s.authentic {
-		return ErrNotInitialized
-	}
-
 	err := s.control.RestartContext(ctx)
 	if err != nil {
 		return err
@@ -357,10 +354,6 @@ func (s *Service) RestartContext(ctx context.Context) error {
 
 // EnableContext enables the PassWall2 service to run on startup.
 func (s *Service) EnableContext(ctx context.Context) error {
-	if !s.authentic {
-		return ErrNotInitialized
-	}
-
 	err := s.control.EnableContext(ctx)
 	if err != nil {
 		return err
@@ -371,10 +364,6 @@ func (s *Service) EnableContext(ctx context.Context) error {
 
 // DisableContext prevents the PassWall2 service from running on startup.
 func (s *Service) DisableContext(ctx context.Context) error {
-	if !s.authentic {
-		return ErrNotInitialized
-	}
-
 	err := s.control.DisableContext(ctx)
 	if err != nil {
 		return err

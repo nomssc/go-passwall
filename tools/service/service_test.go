@@ -72,39 +72,40 @@ func (m *fakeController) RestartContext(ctx context.Context) error { m.calls++; 
 func (m *fakeController) EnableContext(ctx context.Context) error  { m.calls++; return m.err }
 func (m *fakeController) DisableContext(ctx context.Context) error { m.calls++; return m.err }
 
-// fakeConnector implements connection.Connector
-type fakeConnector struct {
-	route      []string
-	routeCalls int
-	closed     bool
-	closeErr   error
+// fakeCaller implements Caller.
+type fakeCaller struct {
+	closed   bool
+	closeErr error
 }
 
-func (m *fakeConnector) Route() []string                           { m.routeCalls++; return m.route }
-func (m *fakeConnector) Close() error                              { m.closed = true; return m.closeErr }
-func (m *fakeConnector) PrepareRemote(arguments []string) []string { return nil }
-func (m *fakeConnector) ClearSymbols(value string) string          { return "C:" + value }
-func (m *fakeConnector) Delimit() string                           { return "D" }
+func (m *fakeCaller) Query(command string, arguments []string) (string, error) {
+	return "", nil
+}
+func (m *fakeCaller) QueryContext(ctx context.Context, command string, arguments []string) (string, error) {
+	return "", nil
+}
+func (m *fakeCaller) Close() error {
+	m.closed = true
+	return m.closeErr
+}
 
 // newService builds a Service with default mocks.
 func newService() *Service {
 	return &Service{
-		config:     &fakeConfiguerer{},
-		control:    &fakeController{},
-		connection: &fakeConnector{},
-		authentic:  true,
+		config:  &fakeConfiguerer{},
+		control: &fakeController{},
+		remote:  &fakeCaller{},
 	}
 }
 
 // --- Service tests ---
 
 func Test_Service_Close_Unit(t *testing.T) {
-	conn := &fakeConnector{}
+	conn := &fakeCaller{}
 	s := &Service{
-		config:     &fakeConfiguerer{},
-		control:    &fakeController{},
-		connection: conn,
-		authentic:  true,
+		config:  &fakeConfiguerer{},
+		control: &fakeController{},
+		remote:  conn,
 	}
 
 	err := s.Close()
@@ -113,17 +114,18 @@ func Test_Service_Close_Unit(t *testing.T) {
 	require.True(t, conn.closed)
 }
 
-func Test_Service_Close_Uninitialized_Unit(t *testing.T) {
-	conn := &fakeConnector{}
+func Test_Service_Close_RemoteError_Unit(t *testing.T) {
+	conn := &fakeCaller{closeErr: errors.New("boom")}
 	s := &Service{
-		connection: conn,
-		authentic:  false,
+		config:  &fakeConfiguerer{},
+		control: &fakeController{},
+		remote:  conn,
 	}
 
 	err := s.Close()
 
-	require.ErrorIs(t, err, ErrNotInitialized)
-	require.False(t, conn.closed)
+	require.ErrorIs(t, err, conn.closeErr)
+	require.True(t, conn.closed)
 }
 
 func Test_Service_LeadNodeContext_PresetDirect_Unit(t *testing.T) {
