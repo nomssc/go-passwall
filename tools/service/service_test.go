@@ -204,3 +204,133 @@ func Test_Service_AllNodesContext_Error_Unit(t *testing.T) {
 	require.Error(t, err)
 	require.Equal(t, len(nodes.All()), 0)
 }
+
+// Test_Service_LeadNode_Unit tests LeadNode calls LeadNodeContext with
+// context.Background.
+func Test_Service_LeadNode_Unit(t *testing.T) {
+	s := newService()
+
+	s.config = &fakeConfiguerer{
+		onGet: func(ctx context.Context, path ...string) ([]string, error) {
+			return []string{"_direct"}, nil
+		},
+	}
+
+	node, err := s.LeadNode()
+
+	require.NoError(t, err)
+	require.Equal(t, "", node.ID())
+}
+
+// Test_Service_ChangeLeadNode_Unit tests ChangeLeadNode calls
+// ChangeLeadNodeContext with context.Background.
+func Test_Service_ChangeLeadNode_Unit(t *testing.T) {
+	s := newService()
+	ctrl := &fakeController{}
+	s.control = ctrl
+
+	err := s.ChangeLeadNode(PresetClose)
+
+	require.NoError(t, err)
+	require.Equal(t, 1, ctrl.calls)
+}
+
+// Test_Service_ChangeLeadNode_BlankID_Unit tests ChangeLeadNode rejects a
+// blank ID.
+func Test_Service_ChangeLeadNode_BlankID_Unit(t *testing.T) {
+	s := newService()
+	ctrl := &fakeController{}
+	s.control = ctrl
+
+	err := s.ChangeLeadNode("   ")
+
+	require.ErrorIs(t, err, ErrInvalidArgument)
+	require.ErrorIs(t, err, ErrMalformedID)
+	require.Equal(t, 0, ctrl.calls)
+}
+
+// Test_Service_AllNodes_Unit tests AllNodes calls AllNodesContext with
+// context.Background.
+func Test_Service_AllNodes_Unit(t *testing.T) {
+	s := newService()
+
+	nodes, err := s.AllNodes()
+
+	require.ErrorIs(t, err, ErrCantConvert)
+	require.Equal(t, 0, nodes.Count())
+}
+
+// Test_Service_AllSubscriptions_Unit tests AllSubscriptions calls
+// AllSubscriptionsContext with context.Background.
+func Test_Service_AllSubscriptions_Unit(t *testing.T) {
+	s := newService()
+
+	subs, err := s.AllSubscriptions()
+
+	require.ErrorIs(t, err, ErrCantConvert)
+	require.Equal(t, 0, subs.Count())
+}
+
+// Test_Service_Start_Unit tests Start calls StartContext with
+// context.Background.
+func Test_Service_Start_Unit(t *testing.T) {
+	s := newService()
+	ctrl := &fakeController{}
+	s.control = ctrl
+
+	err := s.Start()
+
+	require.NoError(t, err)
+	require.Equal(t, 1, ctrl.calls)
+}
+
+// Test_Service_Stop_Unit tests Stop calls StopContext with context.Background.
+func Test_Service_Stop_Unit(t *testing.T) {
+	s := newService()
+	ctrl := &fakeController{}
+	s.control = ctrl
+
+	err := s.Stop()
+
+	require.NoError(t, err)
+	require.Equal(t, 1, ctrl.calls)
+}
+
+// Test_Service_Restart_Unit tests Restart calls RestartContext with
+// context.Background.
+func Test_Service_Restart_Unit(t *testing.T) {
+	s := newService()
+	ctrl := &fakeController{}
+	s.control = ctrl
+
+	err := s.Restart()
+
+	require.NoError(t, err)
+	require.Equal(t, 1, ctrl.calls)
+}
+
+// Test_Service_Enable_Unit tests Enable calls EnableContext with
+// context.Background.
+func Test_Service_Enable_Unit(t *testing.T) {
+	s := newService()
+	ctrl := &fakeController{}
+	s.control = ctrl
+
+	err := s.Enable()
+
+	require.NoError(t, err)
+	require.Equal(t, 1, ctrl.calls)
+}
+
+// Test_Service_Disable_Unit tests Disable calls DisableContext with
+// context.Background.
+func Test_Service_Disable_Unit(t *testing.T) {
+	s := newService()
+	ctrl := &fakeController{}
+	s.control = ctrl
+
+	err := s.Disable()
+
+	require.NoError(t, err)
+	require.Equal(t, 1, ctrl.calls)
+}

@@ -3,6 +3,7 @@ package subscription
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -10,6 +11,7 @@ import (
 
 // fakeCaller implements Caller and records each QueryContext invocation.
 type fakeCaller struct {
+	mu      sync.Mutex
 	queries []struct {
 		command string
 		args    []string
@@ -24,10 +26,12 @@ func (m *fakeCaller) Query(command string, arguments []string) (string, error) {
 }
 
 func (m *fakeCaller) QueryContext(ctx context.Context, command string, arguments []string) (string, error) {
+	m.mu.Lock()
 	m.queries = append(m.queries, struct {
 		command string
 		args    []string
 	}{command, arguments})
+	m.mu.Unlock()
 	if m.err != nil {
 		return "", m.err
 	}

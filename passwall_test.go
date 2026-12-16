@@ -26,26 +26,43 @@ type fakeOperator struct {
 	changeErr   error
 }
 
+func (f *fakeOperator) LeadNode() (service.Node, error) {
+	return f.LeadNodeContext(context.Background())
+}
 func (f *fakeOperator) LeadNodeContext(ctx context.Context) (service.Node, error) {
 	return f.leadNode, f.leadErr
 }
 
+func (f *fakeOperator) ChangeLeadNode(id string) error {
+	return f.ChangeLeadNodeContext(context.Background(), id)
+}
 func (f *fakeOperator) ChangeLeadNodeContext(ctx context.Context, id string) error {
 	return f.changeErr
 }
 
+func (f *fakeOperator) AllNodes() (service.NodeList, error) {
+	return f.AllNodesContext(context.Background())
+}
 func (f *fakeOperator) AllNodesContext(ctx context.Context) (service.NodeList, error) {
 	return f.allNodes, f.allNodesErr
 }
 
+func (f *fakeOperator) AllSubscriptions() (service.SubscriptionList, error) {
+	return f.AllSubscriptionsContext(context.Background())
+}
 func (f *fakeOperator) AllSubscriptionsContext(ctx context.Context) (service.SubscriptionList, error) {
 	return f.allSubs, f.allSubsErr
 }
 
+func (f *fakeOperator) Start() error                             { return f.StartContext(context.Background()) }
 func (f *fakeOperator) StartContext(ctx context.Context) error   { return f.startErr }
+func (f *fakeOperator) Stop() error                              { return f.StopContext(context.Background()) }
 func (f *fakeOperator) StopContext(ctx context.Context) error    { return f.stopErr }
+func (f *fakeOperator) Restart() error                           { return f.RestartContext(context.Background()) }
 func (f *fakeOperator) RestartContext(ctx context.Context) error { return f.restartErr }
+func (f *fakeOperator) Enable() error                            { return f.EnableContext(context.Background()) }
 func (f *fakeOperator) EnableContext(ctx context.Context) error  { return f.enableErr }
+func (f *fakeOperator) Disable() error                           { return f.DisableContext(context.Background()) }
 func (f *fakeOperator) DisableContext(ctx context.Context) error { return f.disableErr }
 
 type fakeMeasurer struct {
@@ -336,6 +353,129 @@ func Test_Passwall_RestartContext_Unit(t *testing.T) {
 	}
 
 	err := p.RestartContext(context.Background())
+
+	require.NoError(t, err)
+}
+
+// Test_Passwall_LeadNode_Unit tests LeadNode delegates to LeadNodeContext.
+func Test_Passwall_LeadNode_Unit(t *testing.T) {
+	p := &Passwall{
+		service:      &fakeOperator{leadNode: service.Node{}},
+		test:         &fakeMeasurer{},
+		subscription: &fakeUpdater{},
+		remote:       &fakeCaller{},
+	}
+
+	node, err := p.LeadNode()
+
+	require.NoError(t, err)
+	require.Equal(t, "", node.ID())
+}
+
+// Test_Passwall_ChangeLeadNode_Unit tests ChangeLeadNode delegates to
+// ChangeLeadNodeContext.
+func Test_Passwall_ChangeLeadNode_Unit(t *testing.T) {
+	p := &Passwall{
+		service:      &fakeOperator{},
+		test:         &fakeMeasurer{},
+		subscription: &fakeUpdater{},
+		remote:       &fakeCaller{},
+	}
+
+	err := p.ChangeLeadNode(PresetNodeClose)
+
+	require.NoError(t, err)
+}
+
+// Test_Passwall_ChangeLeadNode_BlankID_Unit tests ChangeLeadNode rejects a
+// blank ID.
+func Test_Passwall_ChangeLeadNode_BlankID_Unit(t *testing.T) {
+	p := &Passwall{
+		service:      &fakeOperator{},
+		test:         &fakeMeasurer{},
+		subscription: &fakeUpdater{},
+		remote:       &fakeCaller{},
+	}
+
+	err := p.ChangeLeadNode("   ")
+
+	require.ErrorIs(t, err, ErrInvalidArgument)
+	require.ErrorIs(t, err, ErrMalformedID)
+}
+
+// Test_Passwall_AllNodes_Unit tests AllNodes delegates to AllNodesContext.
+func Test_Passwall_AllNodes_Unit(t *testing.T) {
+	p := &Passwall{
+		service: &fakeOperator{
+			allNodes: service.NodeList{},
+		},
+		test:         &fakeMeasurer{},
+		subscription: &fakeUpdater{},
+		remote:       &fakeCaller{},
+	}
+
+	nodes, err := p.AllNodes()
+
+	require.NoError(t, err)
+	require.Equal(t, 0, nodes.Count())
+}
+
+// Test_Passwall_AllSubscriptions_Unit tests AllSubscriptions delegates to
+// AllSubscriptionsContext.
+func Test_Passwall_AllSubscriptions_Unit(t *testing.T) {
+	p := &Passwall{
+		service: &fakeOperator{
+			allSubs: service.SubscriptionList{},
+		},
+		test:         &fakeMeasurer{},
+		subscription: &fakeUpdater{},
+		remote:       &fakeCaller{},
+	}
+
+	subs, err := p.AllSubscriptions()
+
+	require.NoError(t, err)
+	require.Equal(t, 0, subs.Count())
+}
+
+// Test_Passwall_Start_Unit tests Start delegates to StartContext.
+func Test_Passwall_Start_Unit(t *testing.T) {
+	p := &Passwall{
+		service:      &fakeOperator{},
+		test:         &fakeMeasurer{},
+		subscription: &fakeUpdater{},
+		remote:       &fakeCaller{},
+	}
+
+	err := p.Start()
+
+	require.NoError(t, err)
+}
+
+// Test_Passwall_Stop_Unit tests Stop delegates to StopContext.
+func Test_Passwall_Stop_Unit(t *testing.T) {
+	p := &Passwall{
+		service:      &fakeOperator{},
+		test:         &fakeMeasurer{},
+		subscription: &fakeUpdater{},
+		remote:       &fakeCaller{},
+	}
+
+	err := p.Stop()
+
+	require.NoError(t, err)
+}
+
+// Test_Passwall_Restart_Unit tests Restart delegates to RestartContext.
+func Test_Passwall_Restart_Unit(t *testing.T) {
+	p := &Passwall{
+		service:      &fakeOperator{},
+		test:         &fakeMeasurer{},
+		subscription: &fakeUpdater{},
+		remote:       &fakeCaller{},
+	}
+
+	err := p.Restart()
 
 	require.NoError(t, err)
 }

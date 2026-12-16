@@ -140,6 +140,11 @@ func (t *Test) Close() error {
 	return nil
 }
 
+// PingURL is a no Context variation of [Test.PingURLContext].
+func (t *Test) PingURL(id ...string) (<-chan State, error) {
+	return t.PingURLContext(context.Background(), id...)
+}
+
 // PingURLContext measures the nodes with the given IDs and streams one State
 // per node on the returned channel. The channel is closed once every
 // measurement has been delivered or ctx is done. At most
