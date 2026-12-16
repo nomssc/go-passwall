@@ -1,5 +1,7 @@
 package subscription
 
+// StatusOK and StatusFailure report whether refreshing a single subscription
+// succeeded or failed.
 const (
 	// StatusOK reports that the subscription was refreshed successfully.
 	StatusOK int = iota

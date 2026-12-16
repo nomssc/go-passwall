@@ -12,8 +12,6 @@ func toNodeList(config uci.Config) (NodeList, bool) {
 
 	nodes := NodeList{
 		nodes: make([]Node, 0, len(sections)),
-
-		authentic: true,
 	}
 
 	for _, section := range sections {
@@ -51,8 +49,6 @@ func toNode(sections []uci.Section) (Node, bool) {
 		name:     remarks.Value(),
 		protocol: protocol.Value(),
 		group:    group.Value(),
-
-		authentic: true,
 	}, true
 }
 
@@ -64,8 +60,6 @@ func toSubscriptionList(config uci.Config) (SubscriptionList, bool) {
 
 	subscriptions := SubscriptionList{
 		subscriptions: make([]Subscription, 0, len(sections)),
-
-		authentic: true,
 	}
 
 	for _, section := range sections {
@@ -74,8 +68,6 @@ func toSubscriptionList(config uci.Config) (SubscriptionList, bool) {
 		subscriptions.subscriptions = append(subscriptions.subscriptions, Subscription{
 			id:   section.ID(),
 			name: remark.Value(),
-
-			authentic: true,
 		})
 	}
 

@@ -1,12 +1,15 @@
 package gopasswall
 
 import (
-	"github.com/nomssc/go-passwall/tools/service"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/nomssc/go-passwall/tools/service"
 )
 
+// StatusOK and StatusFailure report whether measuring a single node succeeded
+// or failed.
 const (
 	// StatusOK reports that the node answered successfully.
 	StatusOK int = iota
@@ -14,7 +17,7 @@ const (
 	StatusFailure
 )
 
-// Node is a single PassWall2 node. The status, error, delay, and code fields
+// Node is a single Passwall2 node. The status, error, delay, and code fields
 // are populated only by PingContext.
 type Node struct {
 	id       string
@@ -29,28 +32,14 @@ type Node struct {
 	code  int
 
 	data service.Node
-
-	authentic bool
 }
 
 var (
-	// PresetNodeClose is the pseudo-node that disables proxying.
-	PresetNodeClose = Node{
-		id: service.PresetClose.ID(),
-
-		data: service.PresetClose,
-
-		authentic: true,
-	}
-	// PresetNodeDirect is the pseudo-node that connects directly, without a
+	// PresetNodeClose is the node ID string that disables proxying.
+	PresetNodeClose = service.PresetClose
+	// PresetNodeDirect is the node ID string that connects directly, without a
 	// proxy.
-	PresetNodeDirect = Node{
-		id: service.PresetDirect.ID(),
-
-		data: service.PresetDirect,
-
-		authentic: true,
-	}
+	PresetNodeDirect = service.PresetDirect
 )
 
 // ID returns the node's ID.
@@ -99,8 +88,6 @@ type NodeList struct {
 	nodes []Node
 
 	data service.NodeList
-
-	authentic bool
 }
 
 // All returns a copy of the nodes in the list.
@@ -160,7 +147,7 @@ func (n NodeList) Count() int {
 	return len(n.nodes)
 }
 
-// Subscription is a PassWall2 subscription. The status and error fields are
+// Subscription is a Passwall2 subscription. The status and error fields are
 // populated only by RefreshContext.
 type Subscription struct {
 	id   string
@@ -170,8 +157,6 @@ type Subscription struct {
 	error  error
 
 	data service.Subscription
-
-	authentic bool
 }
 
 // ID returns the subscription's ID.
@@ -199,8 +184,6 @@ type SubscriptionList struct {
 	subscriptions []Subscription
 
 	data service.SubscriptionList
-
-	authentic bool
 }
 
 // All returns a copy of the subscriptions in the list.

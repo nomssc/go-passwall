@@ -2,12 +2,13 @@ package gopasswall
 
 import (
 	"context"
+	"errors"
 	"testing"
 
-	"github.com/stretchr/testify/require"
 	"github.com/nomssc/go-passwall/tools/service"
 	"github.com/nomssc/go-passwall/tools/subscription"
 	"github.com/nomssc/go-passwall/tools/test"
+	"github.com/stretchr/testify/require"
 )
 
 type fakeOperator struct {
@@ -22,14 +23,15 @@ type fakeOperator struct {
 	restartErr  error
 	enableErr   error
 	disableErr  error
+	changeErr   error
 }
 
 func (f *fakeOperator) LeadNodeContext(ctx context.Context) (service.Node, error) {
 	return f.leadNode, f.leadErr
 }
 
-func (f *fakeOperator) ChangeLeadNodeContext(ctx context.Context, next service.Node) error {
-	return nil
+func (f *fakeOperator) ChangeLeadNodeContext(ctx context.Context, id string) error {
+	return f.changeErr
 }
 
 func (f *fakeOperator) AllNodesContext(ctx context.Context) (service.NodeList, error) {
@@ -64,37 +66,34 @@ func (f *fakeUpdater) RefreshContext(ctx context.Context, id ...string) (<-chan 
 	return f.refreshStates, f.refreshErr
 }
 
-type fakeConnector struct {
+type fakeCaller struct {
 	closed   bool
 	closeErr error
 }
 
-func (f *fakeConnector) Close() error                              { f.closed = true; return f.closeErr }
-func (f *fakeConnector) Route() []string                           { return []string{"ssh"} }
-func (f *fakeConnector) PrepareRemote(arguments []string) []string { return arguments }
-func (f *fakeConnector) ClearSymbols(value string) string          { return "C:" + value }
-func (f *fakeConnector) Delimit() string                           { return "D" }
-
-func Test_Open_Unit(t *testing.T) {
-	conn := &fakeConnector{}
-	p := Open(conn)
-
-	require.NotNil(t, p)
-	require.True(t, p.authentic)
-	require.NotNil(t, p.service)
-	require.NotNil(t, p.test)
-	require.NotNil(t, p.subscription)
-	require.Equal(t, conn, p.connection)
+func (f *fakeCaller) Query(command string, arguments []string) (string, error) {
+	return "", nil
+}
+func (f *fakeCaller) QueryContext(ctx context.Context, command string, arguments []string) (string, error) {
+	return "", nil
+}
+func (f *fakeCaller) Close() error {
+	f.closed = true
+	return f.closeErr
 }
 
+func newPasswall(remote ...Caller) *Passwall {
+	return New(remote...)
+}
+
+// Test_Passwall_Close_Unit tests that Close releases the remote caller.
 func Test_Passwall_Close_Unit(t *testing.T) {
-	conn := &fakeConnector{}
+	conn := &fakeCaller{}
 	p := &Passwall{
 		service:      &fakeOperator{},
 		test:         &fakeMeasurer{},
 		subscription: &fakeUpdater{},
-		connection:   conn,
-		authentic:    true,
+		remote:       conn,
 	}
 
 	err := p.Close()
@@ -103,55 +102,47 @@ func Test_Passwall_Close_Unit(t *testing.T) {
 	require.True(t, conn.closed)
 }
 
-func Test_Passwall_Close_Uninitialized_Unit(t *testing.T) {
-	conn := &fakeConnector{}
+// Test_Passwall_Close_RemoteError tests that Close propagates a remote close
+// error and still marks the caller closed.
+func Test_Passwall_Close_RemoteError_Unit(t *testing.T) {
+	conn := &fakeCaller{closeErr: errors.New("boom")}
 	p := &Passwall{
-		connection: conn,
-		authentic:  false,
+		service:      &fakeOperator{},
+		test:         &fakeMeasurer{},
+		subscription: &fakeUpdater{},
+		remote:       conn,
 	}
 
 	err := p.Close()
 
-	require.ErrorIs(t, err, ErrNotInitialized)
-	require.False(t, conn.closed)
+	require.ErrorIs(t, err, conn.closeErr)
+	require.True(t, conn.closed)
 }
 
+// Test_Passwall_LeadNodeContext_Unit tests LeadNodeContext returns the lead
+// node from the service.
 func Test_Passwall_LeadNodeContext_Unit(t *testing.T) {
 	p := &Passwall{
-		service: &fakeOperator{
-			leadNode: service.PresetDirect,
-		},
+		service:      &fakeOperator{leadNode: service.Node{}},
 		test:         &fakeMeasurer{},
 		subscription: &fakeUpdater{},
-		authentic:    true,
+		remote:       &fakeCaller{},
 	}
 
 	node, err := p.LeadNodeContext(context.Background())
 
 	require.NoError(t, err)
-	require.Equal(t, "_direct", node.ID())
-}
-
-func Test_Passwall_LeadNodeContext_Uninitialized_Unit(t *testing.T) {
-	p := &Passwall{
-		service:      &fakeOperator{},
-		test:         &fakeMeasurer{},
-		subscription: &fakeUpdater{},
-		authentic:    false,
-	}
-
-	node, err := p.LeadNodeContext(context.Background())
-
-	require.ErrorIs(t, err, ErrNotInitialized)
 	require.Equal(t, "", node.ID())
 }
 
+// Test_Passwall_ChangeLeadNodeContext_Unit tests ChangeLeadNodeContext
+// delegates to the service.
 func Test_Passwall_ChangeLeadNodeContext_Unit(t *testing.T) {
 	p := &Passwall{
 		service:      &fakeOperator{},
 		test:         &fakeMeasurer{},
 		subscription: &fakeUpdater{},
-		authentic:    true,
+		remote:       &fakeCaller{},
 	}
 
 	err := p.ChangeLeadNodeContext(context.Background(), PresetNodeClose)
@@ -159,22 +150,24 @@ func Test_Passwall_ChangeLeadNodeContext_Unit(t *testing.T) {
 	require.NoError(t, err)
 }
 
-func Test_Passwall_ChangeLeadNodeContext_Invalid_Unit(t *testing.T) {
+// Test_Passwall_ChangeLeadNodeContext_BlankID tests that a blank ID returns an
+// error.
+func Test_Passwall_ChangeLeadNodeContext_BlankID_Unit(t *testing.T) {
 	p := &Passwall{
 		service:      &fakeOperator{},
 		test:         &fakeMeasurer{},
 		subscription: &fakeUpdater{},
-		authentic:    true,
+		remote:       &fakeCaller{},
 	}
 
-	invalid := Node{id: "_bad", authentic: false}
-
-	err := p.ChangeLeadNodeContext(context.Background(), invalid)
+	err := p.ChangeLeadNodeContext(context.Background(), "   ")
 
 	require.ErrorIs(t, err, ErrInvalidArgument)
-	require.ErrorIs(t, err, ErrMalformedNode)
+	require.ErrorIs(t, err, ErrMalformedID)
 }
 
+// Test_Passwall_AllNodesContext_Unit tests AllNodesContext delegates to the
+// service.
 func Test_Passwall_AllNodesContext_Unit(t *testing.T) {
 	p := &Passwall{
 		service: &fakeOperator{
@@ -182,7 +175,7 @@ func Test_Passwall_AllNodesContext_Unit(t *testing.T) {
 		},
 		test:         &fakeMeasurer{},
 		subscription: &fakeUpdater{},
-		authentic:    true,
+		remote:       &fakeCaller{},
 	}
 
 	nodes, err := p.AllNodesContext(context.Background())
@@ -191,6 +184,8 @@ func Test_Passwall_AllNodesContext_Unit(t *testing.T) {
 	require.Equal(t, 0, nodes.Count())
 }
 
+// Test_Passwall_AllSubscriptionsContext_Unit tests AllSubscriptionsContext
+// delegates to the service.
 func Test_Passwall_AllSubscriptionsContext_Unit(t *testing.T) {
 	p := &Passwall{
 		service: &fakeOperator{
@@ -198,7 +193,7 @@ func Test_Passwall_AllSubscriptionsContext_Unit(t *testing.T) {
 		},
 		test:         &fakeMeasurer{},
 		subscription: &fakeUpdater{},
-		authentic:    true,
+		remote:       &fakeCaller{},
 	}
 
 	subs, err := p.AllSubscriptionsContext(context.Background())
@@ -207,12 +202,13 @@ func Test_Passwall_AllSubscriptionsContext_Unit(t *testing.T) {
 	require.Equal(t, 0, subs.Count())
 }
 
+// Test_Passwall_PingContext_Empty tests that no nodes returns an error.
 func Test_Passwall_PingContext_Empty_Unit(t *testing.T) {
 	p := &Passwall{
 		service:      &fakeOperator{},
 		test:         &fakeMeasurer{},
 		subscription: &fakeUpdater{},
-		authentic:    true,
+		remote:       &fakeCaller{},
 	}
 
 	nodes, err := p.PingContext(context.Background())
@@ -222,26 +218,31 @@ func Test_Passwall_PingContext_Empty_Unit(t *testing.T) {
 	require.Nil(t, nodes)
 }
 
-func Test_Passwall_PingContext_Unauthenticated_Unit(t *testing.T) {
+// Test_Passwall_PingContext_MeasurerError tests that a measurer error is
+// propagated.
+func Test_Passwall_PingContext_MeasurerError_Unit(t *testing.T) {
+	boom := errors.New("measurement failed")
 	p := &Passwall{
 		service:      &fakeOperator{},
-		test:         &fakeMeasurer{},
+		test:         &fakeMeasurer{pingErr: boom},
 		subscription: &fakeUpdater{},
-		authentic:    false,
+		remote:       &fakeCaller{},
 	}
 
-	nodes, err := p.PingContext(context.Background(), PresetNodeClose)
+	nodes, err := p.PingContext(context.Background(), Node{id: "node1"})
 
-	require.ErrorIs(t, err, ErrNotInitialized)
+	require.ErrorIs(t, err, boom)
 	require.Nil(t, nodes)
 }
 
+// Test_Passwall_RefreshContext_Empty tests that no subscriptions returns an
+// error.
 func Test_Passwall_RefreshContext_Empty_Unit(t *testing.T) {
 	p := &Passwall{
 		service:      &fakeOperator{},
 		test:         &fakeMeasurer{},
 		subscription: &fakeUpdater{},
-		authentic:    true,
+		remote:       &fakeCaller{},
 	}
 
 	subs, err := p.RefreshContext(context.Background())
@@ -251,26 +252,30 @@ func Test_Passwall_RefreshContext_Empty_Unit(t *testing.T) {
 	require.Nil(t, subs)
 }
 
-func Test_Passwall_RefreshContext_Unauthenticated_Unit(t *testing.T) {
+// Test_Passwall_RefreshContext_UpdaterError tests that an updater error is
+// propagated.
+func Test_Passwall_RefreshContext_UpdaterError_Unit(t *testing.T) {
+	boom := errors.New("refresh failed")
 	p := &Passwall{
 		service:      &fakeOperator{},
 		test:         &fakeMeasurer{},
-		subscription: &fakeUpdater{},
-		authentic:    false,
+		subscription: &fakeUpdater{refreshErr: boom},
+		remote:       &fakeCaller{},
 	}
 
-	subs, err := p.RefreshContext(context.Background())
+	subs, err := p.RefreshContext(context.Background(), Subscription{id: "sub1"})
 
-	require.ErrorIs(t, err, ErrNotInitialized)
+	require.ErrorIs(t, err, boom)
 	require.Nil(t, subs)
 }
 
+// Test_Passwall_ToggleRunOnStartupContext_Enabled tests enabling startup.
 func Test_Passwall_ToggleRunOnStartupContext_Enabled_Unit(t *testing.T) {
 	p := &Passwall{
 		service:      &fakeOperator{},
 		test:         &fakeMeasurer{},
 		subscription: &fakeUpdater{},
-		authentic:    true,
+		remote:       &fakeCaller{},
 	}
 
 	err := p.ToggleRunOnStartupContext(context.Background(), true)
@@ -278,12 +283,13 @@ func Test_Passwall_ToggleRunOnStartupContext_Enabled_Unit(t *testing.T) {
 	require.NoError(t, err)
 }
 
+// Test_Passwall_ToggleRunOnStartupContext_Disabled tests disabling startup.
 func Test_Passwall_ToggleRunOnStartupContext_Disabled_Unit(t *testing.T) {
 	p := &Passwall{
 		service:      &fakeOperator{},
 		test:         &fakeMeasurer{},
 		subscription: &fakeUpdater{},
-		authentic:    true,
+		remote:       &fakeCaller{},
 	}
 
 	err := p.ToggleRunOnStartupContext(context.Background(), false)
@@ -291,28 +297,45 @@ func Test_Passwall_ToggleRunOnStartupContext_Disabled_Unit(t *testing.T) {
 	require.NoError(t, err)
 }
 
-func Test_Passwall_ToggleRunOnStartupContext_Uninitialized_Unit(t *testing.T) {
-	p := &Passwall{
-		service:      &fakeOperator{},
-		test:         &fakeMeasurer{},
-		subscription: &fakeUpdater{},
-		authentic:    false,
-	}
-
-	err := p.ToggleRunOnStartupContext(context.Background(), true)
-
-	require.ErrorIs(t, err, ErrNotInitialized)
-}
-
+// Test_Passwall_StartContext_Unit tests StartContext delegates to the service.
 func Test_Passwall_StartContext_Unit(t *testing.T) {
 	p := &Passwall{
 		service:      &fakeOperator{},
 		test:         &fakeMeasurer{},
 		subscription: &fakeUpdater{},
-		authentic:    true,
+		remote:       &fakeCaller{},
 	}
 
 	err := p.StartContext(context.Background())
+
+	require.NoError(t, err)
+}
+
+// Test_Passwall_StopContext_Unit tests StopContext delegates to the service.
+func Test_Passwall_StopContext_Unit(t *testing.T) {
+	p := &Passwall{
+		service:      &fakeOperator{},
+		test:         &fakeMeasurer{},
+		subscription: &fakeUpdater{},
+		remote:       &fakeCaller{},
+	}
+
+	err := p.StopContext(context.Background())
+
+	require.NoError(t, err)
+}
+
+// Test_Passwall_RestartContext_Unit tests RestartContext delegates to the
+// service.
+func Test_Passwall_RestartContext_Unit(t *testing.T) {
+	p := &Passwall{
+		service:      &fakeOperator{},
+		test:         &fakeMeasurer{},
+		subscription: &fakeUpdater{},
+		remote:       &fakeCaller{},
+	}
+
+	err := p.RestartContext(context.Background())
 
 	require.NoError(t, err)
 }

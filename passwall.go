@@ -1,5 +1,11 @@
-// Package gopasswall provides a Go client for PassWall2, the proxy service for
-// OpenWrt. A Passwall talks to a router over SSH or runs commands locally, and
+//                                  ____
+//    ___  ___ ____ ____    _____ _/ / /
+//   / _ \/ _ `(_-<(_-< |/|/ / _ `/ / /
+//  / .__/\_,_/___/___/__,__/\_,_/_/_/
+// /_/
+
+// Package go-passwall provides a Go client for Passwall2, the proxy service for
+// OpenWrt. A [Passwall] talks to a router remotely or runs commands locally, and
 // exposes nodes, subscriptions, reachability measurements, and service
 // lifecycle control.
 package gopasswall
@@ -8,21 +14,26 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
+	"time"
+
 	"github.com/nomssc/go-passwall/tools/service"
 	"github.com/nomssc/go-passwall/tools/subscription"
 	"github.com/nomssc/go-passwall/tools/test"
+	"golang.org/x/crypto/ssh"
 
-	"github.com/nomssc/go-openwrt/tools/connection"
+	"github.com/nomssc/go-openwrt/tools/rpc"
 )
 
+// ErrInvalidArgument, ErrMalformedID, ErrMalformedNode and
+// ErrMalformedSubscription are sentinel errors returned by this package.
 var (
-	// ErrNotInitialized is returned when a Passwall is used without having
-	// been constructed by Open.
-	ErrNotInitialized = errors.New("passwall: not initialized")
-
 	// ErrInvalidArgument is returned when an argument is empty or otherwise
 	// unusable.
 	ErrInvalidArgument = errors.New("passwall: invalid argument")
+
+	// ErrMalformedID is returned when a node ID is blank.
+	ErrMalformedID = errors.New("malformed id")
 	// ErrMalformedNode is returned when a Node was not produced by this
 	// package.
 	ErrMalformedNode = errors.New("malformed node")
@@ -31,15 +42,17 @@ var (
 	ErrMalformedSubscription = errors.New("malformed subscription")
 )
 
+// ErrOutOfMemory, ErrBadSyntax, ErrPermissionDenied, ErrDamagedFile and
+// ErrNotFound are UCI errors re-exported by this package.
 var (
 	// ErrOutOfMemory is returned when the host is out of memory.
 	ErrOutOfMemory = service.ErrOutOfMemory
-	// ErrBadSyntax is returned when the PassWall2 configuration has invalid
+	// ErrBadSyntax is returned when the Passwall2 configuration has invalid
 	// syntax.
 	ErrBadSyntax = service.ErrBadSyntax
 	// ErrPermissionDenied is returned when an operation is not permitted.
 	ErrPermissionDenied = service.ErrPermissionDenied
-	// ErrDamagedFile is returned when a PassWall2 configuration file is
+	// ErrDamagedFile is returned when a Passwall2 configuration file is
 	// damaged.
 	ErrDamagedFile = service.ErrDamagedFile
 	// ErrNotFound is returned when a node, subscription, or option does not
@@ -57,7 +70,7 @@ type Operator interface {
 	// LeadNodeContext returns the currently selected lead node.
 	LeadNodeContext(ctx context.Context) (service.Node, error)
 	// ChangeLeadNodeContext selects next as the lead node.
-	ChangeLeadNodeContext(ctx context.Context, next service.Node) (err error)
+	ChangeLeadNodeContext(ctx context.Context, id string) (err error)
 	// AllNodesContext returns every configured node.
 	AllNodesContext(ctx context.Context) (service.NodeList, error)
 	// AllSubscriptionsContext returns every configured subscription.
@@ -88,122 +101,97 @@ type Updater interface {
 	RefreshContext(ctx context.Context, id ...string) (<-chan subscription.Result, error)
 }
 
-// Connector is a transport to the OpenWrt host, such as a local shell or SSH.
-type Connector interface {
-	// Close releases the underlying transport.
+// Caller runs an external command and returns its trimmed standard output.
+// QueryContext must stop the command and wrap [context.Context.Err] when ctx is
+// done. Implementations must be safe for concurrent use.
+type Caller interface {
+	Query(command string, arguments []string) (string, error)
+	QueryContext(ctx context.Context, command string, arguments []string) (string, error)
 	Close() error
-	// Route returns the command prefix that selects the target host.
-	Route() []string
-	// PrepareRemote wraps arguments for execution on the target host.
-	PrepareRemote(arguments []string) []string
-	// ClearSymbols escapes value for safe use in a remote command.
-	ClearSymbols(value string) string
-	// Delimit returns the delimiter used when joining remote arguments.
-	Delimit() string
 }
 
-// ConnectionDefault is a Connector that runs commands on the local host.
-type ConnectionDefault struct {
-	*connection.ConnectionDefault
+// SSHConfig configures an [SSH] caller.
+type SSHConfig struct {
+	// User is the remote login name.
+	User string
+	// Host is the remote host or IP address.
+	Host string
+	// Port is the remote TCP port.
+	Port string
+
+	// Auth lists the authentication methods offered to the server.
+	Auth []ssh.AuthMethod
+
+	// Callback verifies the server host key. It must not be nil.
+	Callback ssh.HostKeyCallback
+
+	// Timeout bounds the initial TCP dial.
+	Timeout time.Duration
 }
 
-// NewConnectionDefault returns a Connector that runs commands locally.
-func NewConnectionDefault() *ConnectionDefault {
-	return &ConnectionDefault{connection.NewConnectionDefault()}
+// SSH is a [Caller] that runs uci commands over an SSH connection. It is safe
+// for concurrent use and must be closed with [rpc.SSH.Close] when no longer
+// needed.
+type SSH struct {
+	*rpc.SSH
 }
 
-// ConnectionSSH is a Connector that runs commands on a host over SSH.
-type ConnectionSSH struct {
-	*connection.ConnectionSSH
+// NewSSH connects to an OpenWrt device over SSH and returns a caller bound to
+// it. The caller must be closed when no longer needed.
+func NewSSH(config SSHConfig) (*SSH, error) {
+	r, err := rpc.NewSSH(rpc.SSHConfig{
+		User: config.User,
+		Host: config.Host,
+		Port: config.Port,
+		Auth: config.Auth,
+
+		Callback: config.Callback,
+
+		Timeout: config.Timeout,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	return &SSH{SSH: r}, nil
 }
 
-// NewConnectionSSH returns an SSH Connector for user@address:port that
-// authenticates with key.
-func NewConnectionSSH(user, address string, port int, key string) *ConnectionSSH {
-	return &ConnectionSSH{connection.NewConnectionSSH(user, address, port, key)}
-}
-
-// Config configures a Passwall.
-type Config struct {
-	// ConcurrencyLimit is the maximum number of simultaneous measurements or
-	// subscription refreshes. Values of zero or less leave the default of 5
-	// in place.
-	ConcurrencyLimit int
-}
-
-// Passwall is a client for PassWall2 on an OpenWrt host. The zero value is not
-// usable; create one with Open.
+// Passwall is a client for Passwall2 on an OpenWrt host. The zero value is not
+// usable; create one with [New].
 type Passwall struct {
 	service      Operator
 	test         Measurer
 	subscription Updater
 
-	connection Connector
-
-	authentic bool
+	remote Caller
 }
 
-// Open returns a Passwall that manages PassWall2 on the host reached through
-// connection.
-func Open(connection Connector, config ...Config) *Passwall {
-	var c Config
+// New returns a Passwall that manages Passwall2 on the host reached through
+// the given caller. If no caller is provided, a default connection is used.
+func New(remote ...Caller) *Passwall {
+	var r Caller
 
-	if len(config) > 0 {
-		c = config[0]
+	if len(remote) != 0 {
+		r = remote[0]
+	}
+
+	if r == nil {
+		r = rpc.NewDefault()
 	}
 
 	return &Passwall{
-		service:      service.Open(connection),
-		test:         test.Open(connection, test.Config{ConcurrencyLimit: c.ConcurrencyLimit}),
-		subscription: subscription.Open(connection, subscription.Config{ConcurrencyLimit: c.ConcurrencyLimit}),
+		service:      service.New(r),
+		test:         test.New(r),
+		subscription: subscription.New(r),
 
-		connection: connection,
-
-		authentic: true,
+		remote: r,
 	}
 }
 
 // Close releases the connection used by the Passwall. The Passwall must not be
 // used afterwards.
 func (p *Passwall) Close() error {
-	if !p.authentic {
-		return ErrNotInitialized
-	}
-
-	return p.connection.Close()
-}
-
-// LeadNodeContext returns the node currently selected as the lead node.
-func (p *Passwall) LeadNodeContext(ctx context.Context) (Node, error) {
-	if !p.authentic {
-		return Node{}, ErrNotInitialized
-	}
-
-	node, err := p.service.LeadNodeContext(ctx)
-	if err != nil {
-		return Node{}, err
-	}
-
-	switch node.ID() {
-	case PresetNodeDirect.id:
-		return PresetNodeDirect, nil
-	default:
-		return toNode(node), nil
-	}
-}
-
-// ChangeLeadNodeContext makes next the lead node. next must be a Node produced
-// by this package, such as a node from AllNodesContext or one of the presets.
-func (p *Passwall) ChangeLeadNodeContext(ctx context.Context, next Node) error {
-	if !p.authentic {
-		return ErrNotInitialized
-	}
-
-	if !next.authentic {
-		return fmt.Errorf("%w, %w", ErrInvalidArgument, ErrMalformedNode)
-	}
-
-	err := p.service.ChangeLeadNodeContext(ctx, next.data)
+	err := p.remote.Close()
 	if err != nil {
 		return err
 	}
@@ -211,12 +199,40 @@ func (p *Passwall) ChangeLeadNodeContext(ctx context.Context, next Node) error {
 	return nil
 }
 
-// AllNodesContext returns every node configured in PassWall2.
-func (p *Passwall) AllNodesContext(ctx context.Context) (NodeList, error) {
-	if !p.authentic {
-		return NodeList{}, ErrNotInitialized
+// LeadNodeContext returns the node currently selected as the lead node. When
+// the lead node is set to direct connection, an empty Node is returned.
+func (p *Passwall) LeadNodeContext(ctx context.Context) (Node, error) {
+	node, err := p.service.LeadNodeContext(ctx)
+	if err != nil {
+		return Node{}, err
 	}
 
+	switch node.ID() {
+	case PresetNodeDirect:
+		return Node{}, nil
+	default:
+		return toNode(node), nil
+	}
+}
+
+// ChangeLeadNodeContext makes the node with the given ID the lead node. id
+// must be a node ID produced by this package, such as a node from
+// AllNodesContext or one of the presets.
+func (p *Passwall) ChangeLeadNodeContext(ctx context.Context, id string) error {
+	if strings.TrimSpace(id) == "" {
+		return fmt.Errorf("%w, %w", ErrInvalidArgument, ErrMalformedID)
+	}
+
+	err := p.service.ChangeLeadNodeContext(ctx, id)
+	if err != nil {
+		return err
+	}
+
+	return nil
+}
+
+// AllNodesContext returns every node configured in Passwall2.
+func (p *Passwall) AllNodesContext(ctx context.Context) (NodeList, error) {
 	nodes, err := p.service.AllNodesContext(ctx)
 	if err != nil {
 		return NodeList{}, err
@@ -225,12 +241,8 @@ func (p *Passwall) AllNodesContext(ctx context.Context) (NodeList, error) {
 	return toNodeList(nodes), nil
 }
 
-// AllSubscriptionsContext returns every subscription configured in PassWall2.
+// AllSubscriptionsContext returns every subscription configured in Passwall2.
 func (p *Passwall) AllSubscriptionsContext(ctx context.Context) (SubscriptionList, error) {
-	if !p.authentic {
-		return SubscriptionList{}, ErrNotInitialized
-	}
-
 	subscriptions, err := p.service.AllSubscriptionsContext(ctx)
 	if err != nil {
 		return SubscriptionList{}, err
@@ -246,10 +258,6 @@ func (p *Passwall) AllSubscriptionsContext(ctx context.Context) (SubscriptionLis
 // At least one node is required, and every node must have been produced by this
 // package.
 func (p *Passwall) PingContext(ctx context.Context, node ...Node) (<-chan Node, error) {
-	if !p.authentic {
-		return nil, ErrNotInitialized
-	}
-
 	if len(node) == 0 {
 		return nil, fmt.Errorf("%w, %w", ErrInvalidArgument, ErrMalformedNode)
 	}
@@ -258,10 +266,6 @@ func (p *Passwall) PingContext(ctx context.Context, node ...Node) (<-chan Node, 
 	mem := make(map[string]Node, len(node))
 
 	for _, n := range node {
-		if !n.authentic {
-			return nil, fmt.Errorf("%w, %w", ErrInvalidArgument, ErrMalformedNode)
-		}
-
 		id := n.ID()
 
 		ids = append(ids, id)
@@ -314,10 +318,6 @@ func (p *Passwall) PingContext(ctx context.Context, node ...Node) (<-chan Node, 
 // delivered or ctx is done. At least one subscription is required, and every
 // subscription must have been produced by this package.
 func (p *Passwall) RefreshContext(ctx context.Context, subscription ...Subscription) (<-chan Subscription, error) {
-	if !p.authentic {
-		return nil, ErrNotInitialized
-	}
-
 	if len(subscription) == 0 {
 		return nil, fmt.Errorf("%w, %w", ErrInvalidArgument, ErrMalformedSubscription)
 	}
@@ -326,10 +326,6 @@ func (p *Passwall) RefreshContext(ctx context.Context, subscription ...Subscript
 	mem := make(map[string]Subscription, len(subscription))
 
 	for _, s := range subscription {
-		if !s.authentic {
-			return nil, fmt.Errorf("%w, %w", ErrInvalidArgument, ErrMalformedSubscription)
-		}
-
 		id := s.ID()
 
 		ids = append(ids, id)
@@ -341,7 +337,7 @@ func (p *Passwall) RefreshContext(ctx context.Context, subscription ...Subscript
 		return nil, err
 	}
 	if results == nil {
-		return nil, fmt.Errorf("passwall: states channel is unusable")
+		return nil, fmt.Errorf("passwall: results channel is unusable")
 	}
 
 	out := make(chan Subscription, len(subscription))
@@ -375,13 +371,9 @@ func (p *Passwall) RefreshContext(ctx context.Context, subscription ...Subscript
 	return out, nil
 }
 
-// ToggleRunOnStartupContext enables or disables the PassWall2 service on
+// ToggleRunOnStartupContext enables or disables the Passwall2 service on
 // startup.
 func (p *Passwall) ToggleRunOnStartupContext(ctx context.Context, on bool) error {
-	if !p.authentic {
-		return ErrNotInitialized
-	}
-
 	switch on {
 	case true:
 		err := p.service.EnableContext(ctx)
@@ -400,12 +392,8 @@ func (p *Passwall) ToggleRunOnStartupContext(ctx context.Context, on bool) error
 	}
 }
 
-// StartContext starts the PassWall2 service.
+// StartContext starts the Passwall2 service.
 func (p *Passwall) StartContext(ctx context.Context) error {
-	if !p.authentic {
-		return ErrNotInitialized
-	}
-
 	err := p.service.StartContext(ctx)
 	if err != nil {
 		return err
@@ -414,12 +402,8 @@ func (p *Passwall) StartContext(ctx context.Context) error {
 	return nil
 }
 
-// StopContext stops the PassWall2 service.
+// StopContext stops the Passwall2 service.
 func (p *Passwall) StopContext(ctx context.Context) error {
-	if !p.authentic {
-		return ErrNotInitialized
-	}
-
 	err := p.service.StopContext(ctx)
 	if err != nil {
 		return err
@@ -428,12 +412,8 @@ func (p *Passwall) StopContext(ctx context.Context) error {
 	return nil
 }
 
-// RestartContext restarts the PassWall2 service.
+// RestartContext restarts the Passwall2 service.
 func (p *Passwall) RestartContext(ctx context.Context) error {
-	if !p.authentic {
-		return ErrNotInitialized
-	}
-
 	err := p.service.RestartContext(ctx)
 	if err != nil {
 		return err

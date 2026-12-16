@@ -5,21 +5,22 @@ import (
 	"strings"
 )
 
-// Node is a single PassWall2 node.
+// A Node represents a single Passwall2 node.
 type Node struct {
 	id       string
 	name     string
 	protocol string
 	group    string
-
-	authentic bool
 }
 
+// PresetClose and PresetDirect are preset node ID strings used as lead node
+// targets.
 var (
-	// PresetClose is the pseudo-node that disables proxying.
-	PresetClose = Node{id: "_close", authentic: true}
-	// PresetDirect is the pseudo-node that connects directly, without a proxy.
-	PresetDirect = Node{id: "_direct", authentic: true}
+	// PresetClose is the node ID string that disables proxying.
+	PresetClose = "_close"
+	// PresetDirect is the node ID string that connects directly, without a
+	// proxy.
+	PresetDirect = "_direct"
 )
 
 // ID returns the node's UCI section ID, or the preset ID.
@@ -45,8 +46,6 @@ func (n Node) Group() string {
 // NodeList is an immutable list of nodes.
 type NodeList struct {
 	nodes []Node
-
-	authentic bool
 }
 
 // All returns a copy of the nodes in the list.
@@ -106,12 +105,10 @@ func (n NodeList) Count() int {
 	return len(n.nodes)
 }
 
-// Subscription is a PassWall2 subscription entry.
+// Subscription is a Passwall2 subscription entry.
 type Subscription struct {
 	id   string
 	name string
-
-	authentic bool
 }
 
 // ID returns the subscription's UCI section ID.
@@ -128,8 +125,6 @@ func (s Subscription) Name() string {
 // SubscriptionList is an immutable list of subscriptions.
 type SubscriptionList struct {
 	subscriptions []Subscription
-
-	authentic bool
 }
 
 // All returns a copy of the subscriptions in the list.
