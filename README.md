@@ -4,7 +4,7 @@
 </h3>
 
 <h6 align="center">
-  	Interaction with OpenWrt made easier!
+  	Multitool client for Passwall2
 </h6>
 
 <h6 align="center">
@@ -12,7 +12,7 @@
 </h6>
 
 <h6 align="center">
-	<a href="https://github.com/nomssc/go-openwrt/releases/latest"><img src="https://img.shields.io/github/v/release/nomssc/go-openwrt?colorA=F1F1F3&colorB=5DD5EC&style=for-the-badge"></a>
+	<a href="https://github.com/nomssc/go-passwall/releases/latest"><img src="https://img.shields.io/github/v/release/nomssc/go-passwall?colorA=F1F1F3&colorB=5DD5EC&style=for-the-badge"></a>
 	<a href="LICENSE"><img src="https://img.shields.io/static/v1.svg?style=for-the-badge&label=License&message=MIT&logoColor=d9e0ee&colorA=F1F1F3&colorB=5DD5EC"/></a>
 </h6>
 
@@ -20,11 +20,11 @@
 
 ### <img src="https://raw.githubusercontent.com/Tarikul-Islam-Anik/Animated-Fluent-Emojis/master/Emojis/Travel%20and%20places/Wood.png" alt="Wood" width="25"/> Where it came from?
 
-Have you ever tried writing a program that interacts with services on an OpenWrt-based router? If so, you know all too well how much preparation is required to ensure the code is testable, maintainable, and reusable...
+Sometimes, you may need to interact with [Passwall2](https://github.com/Openwrt-Passwall/openwrt-passwall2) from your own application. Typically, this involves writing a vast amount of repetitive calls using the [`os/exec`](https://pkg.go.dev/os/exec) or [`golang.org/x/crypto/ssh`](https://pkg.go.dev/golang.org/x/crypto/ssh) package — just to perform tasks like switching the active node or retrieving a list of subscriptions.
 
-After encountering this challenge while developing a package to interface with Passwall, I decided to create a wrapper for the utilities that come pre-installed on all OpenWrt devices. That is how this package came to life.
+I encountered this exact issue while working on a small personal project. To address it, I decided to build this client on top of [`go-openwrt`](https://github.com/nomssc/go-openwrt/tree/main) — a package I previously developed to facilitate interaction with various pre-installed utilities on [OpenWrt](https://openwrt.org) routers.
 
-It’s a small project, but a very useful one! Give it a try yourself!
+You can find the details below. It’s very straightforward—good luck!
 
 &nbsp;
 
@@ -42,16 +42,11 @@ It’s a small project, but a very useful one! Give it a try yourself!
 > [!WARNING]<br>
 > Packages are tested on OpenWrt 23.05. If you used it with earlier or older releases, please let me know!
 
-At the moment, the package supports several utilities, all of which are listed below. Within each section, you will also find helpful usage examples!
-
-Package [uci](https://pkg.go.dev/github.com/nomssc/go-openwrt/uci) reads and writes OpenWrt's [Unified Configuration Interface](https://openwrt.org/docs/guide-user/base-system/uci). One instance is bound to one configuration, such as `network` or `firewall`, and runs the UCI binary through a `Caller`, either locally or remotely. It support almost every command you'd send to UCI, while querying directly. Output from `show` and `get` is parsed into the `Config`, `Section`, and `Option` models, each with it's own useful methods for searching, sorting or acquiring entries and values.
+Package [`go-passwall`](https://pkg.go.dev/github.com/nomssc/go-passwall) provides a Go client for Passwall2, the proxy service for OpenWrt. A `Passwall` talks to a router remotely or runs commands locally, and exposes nodes, subscriptions, reachability measurements, and service lifecycle control.
 
 ```sh
-go get github.com/nomssc/go-openwrt/uci
+go get github.com/nomssc/go-passwall
 ```
- 
-<details>
-	<summary>Usage</summary>
 
 ```go
 package main
@@ -61,98 +56,50 @@ import (
 	"fmt"
 	"log"
 
-	"github.com/nomssc/go-openwrt/uci"
+	"github.com/nomssc/go-passwall"
+	"golang.org/x/crypto/ssh"
 )
 
 func main() {
-	ctx := context.Background()
-
-	network := uci.New("network")
-	defer network.Close()
-
-	config, err := network.ShowContext(ctx)
+	// Create a Passwall client using the default local connection! It's
+	// very useful when your application is running on the box.
+	p, err := gopasswall.New()
 	if err != nil {
 		log.Fatal(err)
 	}
+	defer p.Close()
 
-	lan, ok := config.Section("lan")
-	if ok {
-		proto, ok := lan.Option("proto")
-		if ok {
-			fmt.Println("lan proto:", proto.Value())
-		}
+	// Or use remote connection via SSH instead!
+	remote, err := gopasswall.NewSSH(gopasswall.SSHConfig{
+		User:		"root",
+		Host:		"192.168.1.1",
+		Port:		"22",
+
+		// For example we'll use password as auth method.
+		Auth:		[]ssh.AuthMethod{ssh.Password("12345")},
+		// Insecure callback for now...
+		Callback:	ssh.InsecureIgnoreHostKey(),
+
+		Timeout:	time.Second * 10,
+	})
+	if err != nil {
+		fmt.Println(err)
+		return
 	}
 
-	err := network.SetContext(ctx, "static", "lan", "proto")
+	p, err := gopasswall.New(remote)
 	if err != nil {
 		log.Fatal(err)
 	}
-
-	err := network.CommitContext(ctx, "lan")
-	if err != nil {
-		log.Fatal(err)
-	}
+	defer p.Close()
 }
 ```
-  
-</details>
- 
-Package [initd](https://pkg.go.dev/github.com/nomssc/go-openwrt/initd) controls services on an OpenWrt device through their [/etc/init.d scripts](https://openwrt.org/docs/techref/initscripts). One instance is bound to one configuration, such as `network` or `firewall`, and runs scripts through a `Caller`, either locally or remotely.
-
-```sh
-go get github.com/nomssc/go-openwrt/initd
-```
-
-<details>
-	<summary>Usage</summary>
-
-```go
-package main
-
-import (
-	"context"
-	"log"
-
-	"github.com/nomssc/go-openwrt/initd"
-)
-
-func main() {
-	ctx := context.Background()
-
-	dnsmasq := initd.New("dnsmasq")
-	defer dnsmasq.Close()
-
-	err := dnsmasq.RestartContext(ctx)
-	if err != nil {
-		log.Fatal(err)
-	}
-
-	err := dnsmasq.EnableContext(ctx)
-	if err != nil {
-		log.Fatal(err)
-	}
-}
-```
-  
-</details>
 
 &nbsp;
 
 ### <img src="https://raw.githubusercontent.com/Tarikul-Islam-Anik/Animated-Fluent-Emojis/master/Emojis/Travel%20and%20places/Satellite.png" alt="Satellite" width="25"/> Also!
 
-Tools created to make this project possible are made public. Let's dive deeper.
 
-[rpc](https://pkg.go.dev/github.com/nomssc/go-openwrt/tools/rpc) tool runs external commands locally or remotely and returns their trimmed output. It is the transport shared by packages, with `Default` for local execution and `SSH` for a persistent remote connection.
-
-```sh
-go get github.com/nomssc/go-openwrt/tools/rpc
-```
-
-[validation](https://pkg.go.dev/github.com/nomssc/go-openwrt/tools/validation) tool checks the identifiers used by OpenWrt's UCI and init.d interfaces. It checks are intentionally strict: every accepted value consists only of ASCII letters, digits, and underscores, so validated input is safe to pass to a shell.
-
-```sh
-go get github.com/nomssc/go-openwrt/tools/validation
-```
 
 &nbsp;
 
@@ -176,4 +123,3 @@ Contributions are welcome, whether it's a bug report, an idea, a documentation f
 </p>
 
 &nbsp;
-
