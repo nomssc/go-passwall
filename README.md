@@ -186,7 +186,25 @@ Easy right? There's many more!
 
 ### <img src="https://raw.githubusercontent.com/Tarikul-Islam-Anik/Animated-Fluent-Emojis/master/Emojis/Travel%20and%20places/Satellite.png" alt="Satellite" width="25"/> Also!
 
+Tools created to make this project possible are made public. You can use these separately if you don't need the whole package. Let's dive deeper.
 
+Package [`service`](https://pkg.go.dev/github.com/nomssc/go-passwall/tools/service) manages Passwall2 on an OpenWrt host. It reads and writes UCI configuration and controls the service through init.d.
+
+```sh
+go get github.com/nomssc/go-passwall/tools/service
+```
+
+Package [`subscription`](https://pkg.go.dev/github.com/nomssc/go-passwall/tools/subscription) refreshes Passwall2 subscriptions by running the `subscribe.lua` script on the target host.
+
+```sh
+go get github.com/nomssc/go-passwall/tools/subscription
+```
+
+Package [`test`](https://pkg.go.dev/github.com/nomssc/go-passwall/tools/test) measures node latency and reachability by running Passwall2's `url_test_node` strategy script on the target host.
+
+```sh
+go get github.com/nomssc/go-passwall/tools/test
+```
 
 &nbsp;
 
