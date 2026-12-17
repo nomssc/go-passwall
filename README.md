@@ -20,11 +20,11 @@
 
 ### <img src="https://raw.githubusercontent.com/Tarikul-Islam-Anik/Animated-Fluent-Emojis/master/Emojis/Travel%20and%20places/Wood.png" alt="Wood" width="25"/> Where it came from?
 
-Sometimes, you may need to interact with [Passwall2](https://github.com/Openwrt-Passwall/openwrt-passwall2) from your own application. Typically, this involves writing a vast amount of repetitive calls using the [`os/exec`](https://pkg.go.dev/os/exec) or [`golang.org/x/crypto/ssh`](https://pkg.go.dev/golang.org/x/crypto/ssh) package — just to perform tasks like switching the active node or retrieving a list of subscriptions.
+Sometimes, you may need to interact with [Passwall2](https://github.com/Openwrt-Passwall/openwrt-passwall2) from your own application. Typically, this involves writing a vast amount of repetitive calls using the [`os/exec`](https://pkg.go.dev/os/exec) or [`golang.org/x/crypto/ssh`](https://pkg.go.dev/golang.org/x/crypto/ssh) package - just to perform tasks like switching the active node or retrieving a list of subscriptions.
 
-I encountered this exact issue while working on a small personal project. To address it, I decided to build this client on top of [`go-openwrt`](https://github.com/nomssc/go-openwrt/tree/main) — a package I previously developed to facilitate interaction with various pre-installed utilities on [OpenWrt](https://openwrt.org) routers.
+I encountered this exact issue while working on a small personal project. To address it, I decided to build this client on top of [`go-openwrt`](https://github.com/nomssc/go-openwrt/tree/main) - a package I previously developed to facilitate interaction with various pre-installed utilities on [OpenWrt](https://openwrt.org) routers.
 
-You can find the details below. It’s very straightforward—good luck!
+You can find the details below. It’s very straightforward. Good luck!
 
 &nbsp;
 
@@ -63,37 +63,124 @@ import (
 func main() {
 	// Create a Passwall client using the default local connection! It's
 	// very useful when your application is running on the box.
-	p, err := gopasswall.New()
-	if err != nil {
-		log.Fatal(err)
-	}
+	p := gopasswall.New()
 	defer p.Close()
 
 	// Or use remote connection via SSH instead!
-	remote, err := gopasswall.NewSSH(gopasswall.SSHConfig{
-		User:		"root",
-		Host:		"192.168.1.1",
-		Port:		"22",
-
-		// For example we'll use password as auth method.
-		Auth:		[]ssh.AuthMethod{ssh.Password("12345")},
-		// Insecure callback for now...
-		Callback:	ssh.InsecureIgnoreHostKey(),
-
-		Timeout:	time.Second * 10,
-	})
-	if err != nil {
-		fmt.Println(err)
-		return
-	}
-
-	p, err := gopasswall.New(remote)
-	if err != nil {
-		log.Fatal(err)
-	}
-	defer p.Close()
+	// r, err := gopasswall.NewSSH(gopasswall.SSHConfig{...})
+	// if err != nil {
+	// 	log.Fatal(err)
+	// }
+	//
+	// p := gopasswall.New(r)
+	// defer pw.Close()
 }
 ```
+
+Let's look at other useful examples as well!
+
+<details>
+	<summary>Retrieving all Nodes</summary>
+
+```go
+ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+defer cancel()
+
+nodes, err := p.AllNodesContext(ctx)
+if err != nil {
+	log.Fatal(err)
+}
+
+for _, node := range nodes.All() {
+	fmt.Printf("%s (%s) group=%s\n", node.ID(), node.Name(), node.Group())
+}
+```
+  
+</details>
+
+<details>
+	<summary>Retrieving the Lead Node</summary>
+
+```go
+ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+defer cancel()
+
+lead, err := p.LeadNodeContext(ctx)
+if err != nil {
+	log.Fatal(err)
+}
+
+if lead.ID() == "" {
+	fmt.Println("Direct connection is active")
+} else {
+	fmt.Printf("Lead node: %s (%s)\n", lead.ID(), lead.Name())
+}
+```
+  
+</details>
+
+<details>
+	<summary>Changing the Lead Node</summary>
+
+```go
+ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+defer cancel()
+
+// Pick a node by ID (e.g. from AllNodes) or use a preset.
+err := p.ChangeLeadNodeContext(ctx, gopasswall.PresetNodeDirect)
+if err != nil {
+	log.Fatal(err)
+}
+```
+  
+</details>
+
+
+<details>
+	<summary>Testing Latency</summary>
+
+```go
+ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+defer cancel()
+
+nodes, err := p.AllNodesContext(ctx)
+if err != nil {
+	log.Fatal(err)
+}
+
+results, err := p.PingContext(ctx, nodes.All()...)
+if err != nil {
+	log.Fatal(err)
+}
+
+for node := range results {
+	if node.Error() != nil {
+		fmt.Printf("%s: failed: %v\n", node.ID(), node.Error())
+		continue
+	}
+
+	fmt.Printf("%s: HTTP %d in %v\n", node.ID(), node.Code(), node.Delay())
+}
+```
+  
+</details>
+
+<details>
+	<summary>Restarting the Service</summary>
+
+```go
+ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+defer cancel()
+
+err := p.RestartContext(ctx)
+if err != nil {
+	log.Fatal(err)
+}
+```
+  
+</details>
+
+Easy right? There's many more!
 
 &nbsp;
 
