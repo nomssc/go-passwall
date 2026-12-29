@@ -4,7 +4,7 @@
 </h3>
 
 <h6 align="center">
-  	Multitool client for Passwall2
+  	Multitool Go client for Passwall2
 </h6>
 
 <h6 align="center">
