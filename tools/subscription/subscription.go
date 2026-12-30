@@ -11,7 +11,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sync"
 	"time"
 
 	"github.com/nomssc/go-openwrt/tools/rpc"
@@ -19,7 +18,31 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-const module = "passwall-subscription"
+const (
+	module        = "passwall-subscription"
+	restartSettle = 5 * time.Second
+)
+
+// Config configures refresh execution for a [Subscription]. The zero value is
+// usable and selects the default values.
+type Config struct {
+	// RestartSettle is how long a refresh waits for the background Passwall2
+	// restart triggered by subscribe.lua to settle before reporting success.
+	// Non-positive values use the default.
+	RestartSettle time.Duration
+}
+
+func (c Config) restartSettle() time.Duration {
+	if c.RestartSettle <= 0 {
+		return restartSettle
+	}
+
+	return c.RestartSettle
+}
+
+// lock serializes subscribe.lua invocations across all Subscription
+// instances in the process because the script and Passwall2 use shared locks.
+var lock = make(chan struct{}, 1)
 
 var (
 	// ErrArgumentsMalformed is returned when an argument is empty or otherwise
@@ -81,15 +104,23 @@ func NewSSH(config SSHConfig) (*SSH, error) {
 }
 
 // Subscription refreshes Passwall2 subscription entries on a host. The zero
-// value is not usable; create one with [New].
+// value is not usable; create one with [New] or [NewWithConfig].
 type Subscription struct {
 	remote Caller
+	config Config
 }
 
-// New returns a Subscription that runs Passwall2's subscribe.lua script on
-// the host reached through the given caller. If no caller is provided, a
-// default connection is used.
+// New returns a Subscription that runs Passwall2's subscribe.lua script on the
+// host reached through the given caller using the default configuration. If no
+// caller is provided, a default connection is used.
 func New(remote ...Caller) *Subscription {
+	return NewWithConfig(Config{}, remote...)
+}
+
+// NewWithConfig returns a Subscription configured with config that runs
+// Passwall2's subscribe.lua script on the host reached through the given
+// caller. If no caller is provided, a default connection is used.
+func NewWithConfig(config Config, remote ...Caller) *Subscription {
 	var r Caller
 
 	if len(remote) != 0 {
@@ -102,6 +133,7 @@ func New(remote ...Caller) *Subscription {
 
 	return &Subscription{
 		remote: r,
+		config: config,
 	}
 }
 
@@ -118,10 +150,12 @@ func (s *Subscription) Refresh(id ...string) (<-chan Result, error) {
 
 // RefreshContext updates the subscriptions with the given IDs and streams one
 // Result per subscription on the returned channel. The channel is closed once
-// every update has been delivered or ctx is done. At least one ID is required.
+// every update has been delivered or ctx is done. Refreshes run one at a time
+// because subscribe.lua shares a global lock and restarts Passwall2 in the
+// background; a successful Result is delivered only after
+// [Config.RestartSettle] elapses. At least one ID is required.
 func (s *Subscription) RefreshContext(ctx context.Context, id ...string) (<-chan Result, error) {
 	const (
-		limit  = 10
 		binary = "lua"
 		script = "/usr/share/passwall2/subscribe.lua"
 	)
@@ -141,51 +175,68 @@ func (s *Subscription) RefreshContext(ctx context.Context, id ...string) (<-chan
 	go func() {
 		defer close(out)
 
-		var wg sync.WaitGroup
+		select {
+		case lock <- struct{}{}:
+		case <-ctx.Done():
+			return
+		}
+		defer func() { <-lock }()
 
-		rl := make(chan struct{}, limit)
+		emit := func(result Result) {
+			select {
+			case <-ctx.Done():
+				return
+			default:
+			}
 
-		for _, i := range id {
-			wg.Add(1)
-
-			go func() {
-				defer wg.Done()
-
-				select {
-				case <-ctx.Done():
-					return
-				case rl <- struct{}{}:
-				}
-
-				defer func() { <-rl }()
-
-				_, err := s.remote.QueryContext(
-					ctx,
-					binary,
-					[]string{
-						script,
-						"start",
-						i,
-					})
-				if err != nil {
-					out <- Result{
-						subscription: i,
-
-						status: StatusFailure,
-						error:  wrapError(err),
-					}
-				}
-
-				out <- Result{
-					subscription: i,
-
-					status: StatusOK,
-					error:  nil,
-				}
-			}()
+			select {
+			case out <- result:
+			case <-ctx.Done():
+			}
 		}
 
-		wg.Wait()
+		for _, i := range id {
+			select {
+			case <-ctx.Done():
+				return
+			default:
+			}
+
+			_, err := s.remote.QueryContext(
+				ctx,
+				binary,
+				[]string{
+					script,
+					"start",
+					i,
+				})
+			if err != nil {
+				emit(Result{
+					subscription: i,
+
+					status: StatusFailure,
+					error:  wrapError(err),
+				})
+
+				continue
+			}
+
+			timer := time.NewTimer(s.config.restartSettle())
+
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
+
+			emit(Result{
+				subscription: i,
+
+				status: StatusOK,
+				error:  nil,
+			})
+		}
 	}()
 
 	return out, nil

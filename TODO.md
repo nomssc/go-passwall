@@ -10,12 +10,12 @@
       aggressive parallel `test.sh` runs).
 - [x] `tools/test`: ensure each probe has bounded execution and cleanup on
       timeout/cancellation.
-- [ ] `tools/subscription`: add missing `continue` after sending a refresh error;
+- [x] `tools/subscription`: add missing `continue` after sending a refresh error;
       currently a failed subscription can be followed by a false `StatusOK`.
-- [ ] `tools/subscription`: avoid launching multiple `subscribe.lua` processes
+- [x] `tools/subscription`: avoid launching multiple `subscribe.lua` processes
       concurrently; they share a global lock, skip overlapping requests with exit
       code 0, and the refresh is currently reported as successful.
-- [ ] `tools/subscription`: account for `subscribe.lua` restarting Passwall2 in
+- [x] `tools/subscription`: account for `subscribe.lua` restarting Passwall2 in
       the background; do not start node tests/switches before the restart settles.
 - [ ] `tools/service`: fix `ChangeLeadNodeContext` rollback. UCI is committed
       before the `init.d restart`; reverting with `uci revert` cannot undo an

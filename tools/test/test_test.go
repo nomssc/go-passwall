@@ -354,7 +354,7 @@ func Test_Test_PingURLContext_ProbeTimeout_Unit(t *testing.T) {
 		require.Equal(t, "node1", r.Proxy())
 		require.Equal(t, StatusFailure, r.Status())
 		require.ErrorIs(t, r.Error(), ErrTimedOut)
-		require.ErrorIs(t, r.Error(), context.DeadlineExceeded)
+		require.EqualError(t, r.Error(), "passwall-test: timed out")
 	case <-time.After(time.Second):
 		t.Fatal("probe was not bounded by its timeout")
 	}
