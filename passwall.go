@@ -156,8 +156,17 @@ func NewSSH(config SSHConfig) (*SSH, error) {
 	return &SSH{SSH: r}, nil
 }
 
+// Config configures [Passwall] components. The zero value is usable and
+// selects the default values.
+type Config struct {
+	// Test configures node reachability measurements.
+	Test test.Config
+	// Subscription configures subscription refreshes.
+	Subscription subscription.Config
+}
+
 // Passwall is a client for Passwall2 on an OpenWrt host. The zero value is not
-// usable; create one with [New].
+// usable; create one with [New] or [NewWithConfig].
 type Passwall struct {
 	service      Operator
 	test         Measurer
@@ -167,8 +176,16 @@ type Passwall struct {
 }
 
 // New returns a Passwall that manages Passwall2 on the host reached through
-// the given caller. If no caller is provided, a default connection is used.
+// the given caller using the default configuration. If no caller is provided,
+// a default connection is used.
 func New(remote ...Caller) *Passwall {
+	return NewWithConfig(Config{}, remote...)
+}
+
+// NewWithConfig returns a Passwall configured with config that manages
+// Passwall2 on the host reached through the given caller. If no caller is
+// provided, a default connection is used.
+func NewWithConfig(config Config, remote ...Caller) *Passwall {
 	var r Caller
 
 	if len(remote) != 0 {
@@ -181,8 +198,8 @@ func New(remote ...Caller) *Passwall {
 
 	return &Passwall{
 		service:      service.New(r),
-		test:         test.New(r),
-		subscription: subscription.New(r),
+		test:         test.NewWithConfig(config.Test, r),
+		subscription: subscription.NewWithConfig(config.Subscription, r),
 
 		remote: r,
 	}

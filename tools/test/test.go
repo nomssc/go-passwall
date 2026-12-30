@@ -20,7 +20,11 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-const module = "passwall-test"
+const (
+	module           = "passwall-test"
+	concurrencyLimit = 3
+	probeTimeout     = 30 * time.Second
+)
 
 // ErrArgumentsMalformed, ErrTimedOut, ErrUtilityNotInstalled and
 // ErrContentsDamaged are sentinel errors returned by this package.
@@ -88,16 +92,52 @@ func NewSSH(config SSHConfig) (*SSH, error) {
 	return &SSH{SSH: r}, nil
 }
 
+// Config configures probe execution for a [Test]. The zero value is usable
+// and selects the default values.
+type Config struct {
+	// ConcurrencyLimit is the maximum number of probes running at once.
+	// Non-positive values use the default.
+	ConcurrencyLimit int
+	// ProbeTimeout bounds how long a single probe may run before it is
+	// canceled. Non-positive values use the default.
+	ProbeTimeout time.Duration
+}
+
+func (c Config) concurrencyLimit() int {
+	if c.ConcurrencyLimit <= 0 {
+		return concurrencyLimit
+	}
+
+	return c.ConcurrencyLimit
+}
+
+func (c Config) probeTimeout() time.Duration {
+	if c.ProbeTimeout <= 0 {
+		return probeTimeout
+	}
+
+	return c.ProbeTimeout
+}
+
 // Test measures node reachability on a host. The zero value is not usable;
-// create one with [New].
+// create one with [New] or [NewWithConfig].
 type Test struct {
 	remote Caller
+
+	config Config
 }
 
 // New returns a Test that runs Passwall2's test script on the host reached
-// through the given caller. If no caller is provided, a default connection is
-// used.
+// through the given caller using the default configuration. If no caller is
+// provided, a default connection is used.
 func New(remote ...Caller) *Test {
+	return NewWithConfig(Config{}, remote...)
+}
+
+// NewWithConfig returns a Test configured with config that runs Passwall2's
+// test script on the host reached through the given caller. If no caller is
+// provided, a default connection is used.
+func NewWithConfig(config Config, remote ...Caller) *Test {
 	var r Caller
 
 	if len(remote) != 0 {
@@ -110,6 +150,8 @@ func New(remote ...Caller) *Test {
 
 	return &Test{
 		remote: r,
+
+		config: config,
 	}
 }
 
@@ -127,11 +169,10 @@ func (t *Test) PingURL(id ...string) (<-chan State, error) {
 // PingURLContext measures the nodes with the given IDs and streams one State
 // per node on the returned channel. The channel is closed once every
 // measurement has been delivered or ctx is done. At most
-// Config.ConcurrencyLimit measurements run at once. At least one ID is
-// required.
+// [Config.ConcurrencyLimit] measurements run at once, and each probe is bounded
+// by [Config.ProbeTimeout]. At least one ID is required.
 func (t *Test) PingURLContext(ctx context.Context, id ...string) (<-chan State, error) {
 	const (
-		limit    = 10
 		script   = "/usr/share/passwall2/test.sh"
 		strategy = "url_test_node"
 	)
@@ -146,6 +187,9 @@ func (t *Test) PingURLContext(ctx context.Context, id ...string) (<-chan State, 
 		}
 	}
 
+	limit := t.config.concurrencyLimit()
+	timeout := t.config.probeTimeout()
+
 	out := make(chan State, len(id))
 
 	go func() {
@@ -155,10 +199,23 @@ func (t *Test) PingURLContext(ctx context.Context, id ...string) (<-chan State, 
 
 		rl := make(chan struct{}, limit)
 
+		emit := func(state State) {
+			select {
+			case <-ctx.Done():
+				return
+			default:
+			}
+
+			select {
+			case <-ctx.Done():
+			case out <- state:
+			}
+		}
+
 		for _, i := range id {
 			wg.Add(1)
 
-			go func() {
+			go func(id string) {
 				defer wg.Done()
 
 				select {
@@ -169,32 +226,39 @@ func (t *Test) PingURLContext(ctx context.Context, id ...string) (<-chan State, 
 
 				defer func() { <-rl }()
 
+				probeCtx, cancel := context.WithTimeout(ctx, timeout)
+				defer cancel()
+
 				raw, err := t.remote.QueryContext(
-					ctx,
+					probeCtx,
 					script,
 					[]string{
 						strategy,
-						i,
+						id,
 					},
 				)
 				if err != nil {
-					out <- State{
-						proxy:  i,
+					emit(State{
+						proxy:  id,
 						status: StatusFailure,
 						error:  wrapError(err),
-					}
+					})
+
+					return
 				}
 
 				state, ok := toState(raw)
 				if !ok {
-					out <- State{
-						proxy:  i,
+					emit(State{
+						proxy:  id,
 						status: StatusFailure,
 						error:  fmt.Errorf("%s: %w", module, ErrContentsDamaged),
-					}
+					})
+
+					return
 				}
 
-				state.proxy = i
+				state.proxy = id
 
 				switch state.code {
 				case 200, 204:
@@ -204,8 +268,8 @@ func (t *Test) PingURLContext(ctx context.Context, id ...string) (<-chan State, 
 					state.error = fmt.Errorf("%s: %w", module, ErrTimedOut)
 				}
 
-				out <- state
-			}()
+				emit(state)
+			}(i)
 		}
 
 		wg.Wait()
@@ -218,6 +282,8 @@ func wrapError(err error) error {
 	switch {
 	case errors.Is(err, rpc.ErrUtilityNotInstalled):
 		return fmt.Errorf("%s: %w", module, ErrUtilityNotInstalled)
+	case errors.Is(err, context.DeadlineExceeded):
+		return fmt.Errorf("%s: %w", module, ErrTimedOut)
 	default:
 		return err
 	}

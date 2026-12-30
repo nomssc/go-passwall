@@ -216,73 +216,92 @@ func (s *Service) ChangeLeadNode(id string) error {
 
 // ChangeLeadNodeContext makes the node with the given ID the lead node and
 // restarts the service. Passing [PresetClose] clears the selection. If
-// committing or restarting fails, the change is reverted and the service is
-// restarted again. id must be a node ID produced by this package.
-func (s *Service) ChangeLeadNodeContext(ctx context.Context, id string) (err error) {
+// committing fails, pending changes are reverted. If restarting fails, the
+// previous selection is restored, committed, and the service is restarted
+// again. id must be a node ID produced by this package.
+func (s *Service) ChangeLeadNodeContext(ctx context.Context, id string) error {
 	if strings.TrimSpace(id) == "" {
 		return fmt.Errorf("%s: %w", module, ErrArgumentsMalformed)
 	}
 
 	path := []string{"@global[0]", "node"}
 
+	previous, exists, err := s.leadNodeOptionContext(ctx, path...)
+	if err != nil {
+		return err
+	}
+
 	switch id {
 	case PresetClose:
-		err := s.config.DeleteContext(ctx, path...)
-		if err != nil {
-			return err
-		}
-	case PresetDirect:
-		fallthrough
+		err = s.config.DeleteContext(ctx, path...)
 	default:
-		err := s.config.SetContext(ctx, id, path...)
-		if err != nil {
-			return err
-		}
+		err = s.config.SetContext(ctx, id, path...)
 	}
 
-	defer func() {
-		if err != nil {
-			e := s.revertChangesContext(context.WithoutCancel(ctx), path...)
-			if e != nil {
-				err = errors.Join(err, fmt.Errorf("%s: revert stalled: %w", module, e))
-			}
-		}
-	}()
-
-	err = s.applyChangesContext(ctx, path...)
 	if err != nil {
+		return err
+	}
+
+	err = s.config.CommitContext(ctx, path...)
+	if err != nil {
+		revertErr := s.config.RevertContext(context.WithoutCancel(ctx), path...)
+		if revertErr != nil {
+			return errors.Join(err, fmt.Errorf("%s: revert failed: %w", module, revertErr))
+		}
+
+		return err
+	}
+
+	err = s.control.RestartContext(ctx)
+	if err != nil {
+		rollbackErr := s.restoreLeadNodeContext(
+			context.WithoutCancel(ctx),
+			previous,
+			exists,
+			path...,
+		)
+		if rollbackErr != nil {
+			return errors.Join(err, fmt.Errorf("%s: rollback failed: %w", module, rollbackErr))
+		}
+
 		return err
 	}
 
 	return nil
 }
 
-func (s *Service) applyChangesContext(ctx context.Context, path ...string) error {
-	err := s.config.CommitContext(ctx, path...)
+func (s *Service) leadNodeOptionContext(ctx context.Context, path ...string) (string, bool, error) {
+	values, err := s.config.GetContext(ctx, path...)
 	if err != nil {
-		return err
+		if errors.Is(err, ErrPathNotFound) {
+			return "", false, nil
+		}
+
+		return "", false, err
 	}
 
-	err = s.control.RestartContext(ctx)
-	if err != nil {
-		return err
-	}
-
-	return nil
+	return strings.Join(values, ""), true, nil
 }
 
-func (s *Service) revertChangesContext(ctx context.Context, path ...string) error {
-	err := s.config.RevertContext(ctx, path...)
+func (s *Service) restoreLeadNodeContext(ctx context.Context, value string, exists bool, path ...string) error {
+	var err error
+
+	if exists {
+		err = s.config.SetContext(ctx, value, path...)
+	} else {
+		err = s.config.DeleteContext(ctx, path...)
+	}
+
 	if err != nil {
 		return err
 	}
 
-	err = s.control.RestartContext(ctx)
+	err = s.config.CommitContext(ctx, path...)
 	if err != nil {
 		return err
 	}
 
-	return nil
+	return s.control.RestartContext(ctx)
 }
 
 // AllNodes is a no Context variation of [Service.AllNodesContext].
