@@ -1,14 +1,14 @@
 # TODO
 
-- [ ] `tools/test`: add missing `continue` after sending the query error in
+- [x] `tools/test`: add missing `continue` after sending the query error in
       `PingURLContext`. Currently one failed test can emit multiple failure
       states and parse an empty result.
-- [ ] `tools/test`: stop sending into `out` after `ctx.Done()` and/or drain the
+- [x] `tools/test`: stop sending into `out` after `ctx.Done()` and/or drain the
       channel in callers, otherwise goroutines can block forever when the
       consumer returns early on cancellation/timeout.
-- [ ] `tools/test`: reduce or configure probe concurrency (`limit = 10` triggers
+- [x] `tools/test`: reduce or configure probe concurrency (`limit = 10` triggers
       aggressive parallel `test.sh` runs).
-- [ ] `tools/test`: ensure each probe has bounded execution and cleanup on
+- [x] `tools/test`: ensure each probe has bounded execution and cleanup on
       timeout/cancellation.
 - [ ] `tools/subscription`: add missing `continue` after sending a refresh error;
       currently a failed subscription can be followed by a false `StatusOK`.

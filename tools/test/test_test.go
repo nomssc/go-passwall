@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/nomssc/go-openwrt/tools/rpc"
 	"github.com/stretchr/testify/require"
@@ -22,6 +23,8 @@ type fakeCaller struct {
 	err      error
 	closed   bool
 	closeErr error
+
+	onQueryContext func(ctx context.Context, command string, arguments []string) (string, error)
 }
 
 func (m *fakeCaller) Query(command string, arguments []string) (string, error) {
@@ -34,7 +37,11 @@ func (m *fakeCaller) QueryContext(ctx context.Context, command string, arguments
 		command string
 		args    []string
 	}{command, arguments})
+	hook := m.onQueryContext
 	m.mu.Unlock()
+	if hook != nil {
+		return hook(ctx, command, arguments)
+	}
 	if m.err != nil {
 		return "", m.err
 	}
@@ -155,6 +162,9 @@ func Test_Test_PingURLContext_QueryError_Unit(t *testing.T) {
 	require.Equal(t, StatusFailure, r.Status())
 	require.ErrorIs(t, r.Error(), boom)
 	require.EqualError(t, r.Error(), "script failed")
+
+	_, ok := <-result
+	require.False(t, ok, "failed probe must emit exactly one state")
 }
 
 // Test_Test_PingURLContext_UtilityNotInstalled tests that a missing utility is
@@ -209,4 +219,162 @@ func Test_Test_PingURLContext_TimedOut_Unit(t *testing.T) {
 	require.Equal(t, StatusFailure, r.Status())
 	require.ErrorIs(t, r.Error(), ErrTimedOut)
 	require.EqualError(t, r.Error(), "passwall-test: timed out")
+}
+
+// Test_Test_PingURLContext_ConcurrencyLimit tests that at most the configured
+// number of probes run at once.
+func Test_Test_PingURLContext_ConcurrencyLimit_Unit(t *testing.T) {
+	const limit = 2
+
+	var (
+		mu     sync.Mutex
+		active int
+		peak   int
+	)
+
+	release := make(chan struct{})
+
+	inv := &fakeCaller{
+		onQueryContext: func(ctx context.Context, command string, arguments []string) (string, error) {
+			mu.Lock()
+			active++
+			if active > peak {
+				peak = active
+			}
+			mu.Unlock()
+
+			defer func() {
+				mu.Lock()
+				active--
+				mu.Unlock()
+			}()
+
+			select {
+			case <-release:
+				return defaultOut, nil
+			case <-ctx.Done():
+				return "", ctx.Err()
+			}
+		},
+	}
+
+	s := NewWithConfig(Config{ConcurrencyLimit: limit}, inv)
+
+	result, err := s.PingURLContext(context.Background(), "n1", "n2", "n3", "n4", "n5")
+	require.NoError(t, err)
+	require.NotNil(t, result)
+
+	require.Eventually(t, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return active == limit
+	}, time.Second, time.Millisecond)
+
+	time.Sleep(20 * time.Millisecond)
+
+	mu.Lock()
+	require.Equal(t, limit, active)
+	require.Equal(t, limit, peak)
+	mu.Unlock()
+
+	close(release)
+
+	count := 0
+	for r := range result {
+		require.Equal(t, StatusOK, r.Status())
+		count++
+	}
+	require.Equal(t, 5, count)
+
+	mu.Lock()
+	require.Equal(t, limit, peak)
+	mu.Unlock()
+}
+
+// Test_Test_PingURLContext_Cancellation tests that cancelling ctx stops probes,
+// closes the channel promptly, and drops undelivered states.
+func Test_Test_PingURLContext_Cancellation_Unit(t *testing.T) {
+	started := make(chan struct{}, 2)
+
+	inv := &fakeCaller{
+		onQueryContext: func(ctx context.Context, command string, arguments []string) (string, error) {
+			select {
+			case started <- struct{}{}:
+			default:
+			}
+
+			<-ctx.Done()
+			return "", ctx.Err()
+		},
+	}
+
+	s := New(inv)
+	ctx, cancel := context.WithCancel(context.Background())
+
+	result, err := s.PingURLContext(ctx, "node1", "node2")
+	require.NoError(t, err)
+	require.NotNil(t, result)
+
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("probe did not start")
+	}
+
+	cancel()
+
+	select {
+	case _, ok := <-result:
+		require.False(t, ok, "cancelled probes must not emit states")
+	case <-time.After(time.Second):
+		t.Fatal("channel was not closed after cancellation")
+	}
+}
+
+// Test_Test_PingURLContext_ProbeTimeout tests that a probe is bounded by
+// Config.ProbeTimeout and reports ErrTimedOut.
+func Test_Test_PingURLContext_ProbeTimeout_Unit(t *testing.T) {
+	inv := &fakeCaller{
+		onQueryContext: func(ctx context.Context, command string, arguments []string) (string, error) {
+			<-ctx.Done()
+			return "", ctx.Err()
+		},
+	}
+
+	s := NewWithConfig(Config{ProbeTimeout: 20 * time.Millisecond}, inv)
+
+	start := time.Now()
+	result, err := s.PingURLContext(context.Background(), "node1")
+	require.NoError(t, err)
+	require.NotNil(t, result)
+
+	select {
+	case r, ok := <-result:
+		require.True(t, ok)
+		require.Equal(t, "node1", r.Proxy())
+		require.Equal(t, StatusFailure, r.Status())
+		require.ErrorIs(t, r.Error(), ErrTimedOut)
+		require.ErrorIs(t, r.Error(), context.DeadlineExceeded)
+	case <-time.After(time.Second):
+		t.Fatal("probe was not bounded by its timeout")
+	}
+
+	require.Less(t, time.Since(start), time.Second)
+
+	_, ok := <-result
+	require.False(t, ok)
+}
+
+// Test_Config_Defaults tests that the zero Config selects the defaults and
+// explicit values are preserved.
+func Test_Config_Defaults_Unit(t *testing.T) {
+	var zero Config
+
+	require.Equal(t, concurrencyLimit, zero.concurrencyLimit())
+	require.Equal(t, probeTimeout, zero.probeTimeout())
+
+	custom := Config{ConcurrencyLimit: 1, ProbeTimeout: time.Second}
+
+	require.Equal(t, 1, custom.concurrencyLimit())
+	require.Equal(t, time.Second, custom.probeTimeout())
 }
