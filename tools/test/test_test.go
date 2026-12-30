@@ -49,15 +49,6 @@ func (m *fakeCaller) Close() error {
 // defaultOut is the script output returned by fakeCaller on success.
 const defaultOut = "200:5"
 
-// newTest builds a Test with a default fake caller that returns a successful
-// response.
-func newTest(remote ...Caller) *Test {
-	if len(remote) == 0 {
-		remote = []Caller{&fakeCaller{out: defaultOut}}
-	}
-	return New(remote...)
-}
-
 // Test_Test_Close_Unit tests that Close releases the remote caller.
 func Test_Test_Close_Unit(t *testing.T) {
 	conn := &fakeCaller{}
@@ -181,7 +172,7 @@ func Test_Test_PingURLContext_UtilityNotInstalled_Unit(t *testing.T) {
 	require.Equal(t, "node1", r.Proxy())
 	require.Equal(t, StatusFailure, r.Status())
 	require.ErrorIs(t, r.Error(), ErrUtilityNotInstalled)
-	require.EqualError(t, r.Error(), "test: utility is not installed")
+	require.EqualError(t, r.Error(), "passwall-test: utility is not installed")
 }
 
 // Test_Test_PingURLContext_CantConvert tests that unparseable script output
@@ -199,7 +190,7 @@ func Test_Test_PingURLContext_CantConvert_Unit(t *testing.T) {
 	require.Equal(t, "node1", r.Proxy())
 	require.Equal(t, StatusFailure, r.Status())
 	require.ErrorIs(t, r.Error(), ErrContentsDamaged)
-	require.EqualError(t, r.Error(), "test: contents are damaged")
+	require.EqualError(t, r.Error(), "passwall-test: contents are damaged")
 }
 
 // Test_Test_PingURLContext_TimedOut tests that an unexpected HTTP status
@@ -217,5 +208,5 @@ func Test_Test_PingURLContext_TimedOut_Unit(t *testing.T) {
 	require.Equal(t, "node1", r.Proxy())
 	require.Equal(t, StatusFailure, r.Status())
 	require.ErrorIs(t, r.Error(), ErrTimedOut)
-	require.EqualError(t, r.Error(), "test: timed out")
+	require.EqualError(t, r.Error(), "passwall-test: timed out")
 }

@@ -99,10 +99,6 @@ func (f *fakeCaller) Close() error {
 	return f.closeErr
 }
 
-func newPasswall(remote ...Caller) *Passwall {
-	return New(remote...)
-}
-
 // Test_Passwall_Close_Unit tests that Close releases the remote caller.
 func Test_Passwall_Close_Unit(t *testing.T) {
 	conn := &fakeCaller{}

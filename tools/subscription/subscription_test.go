@@ -45,10 +45,6 @@ func (m *fakeCaller) Close() error {
 	return m.closeErr
 }
 
-func newSubscription(remote ...Caller) *Subscription {
-	return New(remote...)
-}
-
 // Test_Subscription_Close_Unit tests that Close releases the remote caller.
 func Test_Subscription_Close_Unit(t *testing.T) {
 	conn := &fakeCaller{}
@@ -172,5 +168,5 @@ func Test_Subscription_RefreshContext_UtilityNotInstalled_Unit(t *testing.T) {
 	require.Equal(t, "mysub", r.Subscription())
 	require.Equal(t, StatusFailure, r.Status())
 	require.ErrorIs(t, r.Error(), ErrUtilityNotInstalled)
-	require.EqualError(t, r.Error(), "subscription: utility is not installed")
+	require.EqualError(t, r.Error(), "passwall-subscription: utility is not installed")
 }
