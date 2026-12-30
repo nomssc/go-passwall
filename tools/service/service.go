@@ -20,38 +20,26 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-const (
-	target = "passwall2"
-)
+const module = "passwall-service"
 
-// ErrInvalidArgument, ErrMalformedID and ErrCantConvert are sentinel
+// ErrArgumentsMalformed, ErrMemoryRanDry, ErrPermissionsMissed,
+// ErrContentsDamaged, ErrPathNotFound and ErrUtilityNotInstalled are sentinel
 // errors returned by this package.
 var (
-	// ErrInvalidArgument is returned when an argument is empty or otherwise
+	// ErrArgumentsMalformed is returned when an argument is empty or otherwise
 	// unusable.
-	ErrInvalidArgument = errors.New("service: invalid argument")
-	// ErrMalformedID is returned when a node ID is blank.
-	ErrMalformedID = errors.New("malformed id")
-
-	// ErrCantConvert is returned when UCI configuration cannot be mapped to a
-	// Node or NodeList.
-	ErrCantConvert = errors.New("service: can't convert")
-)
-
-// ErrOutOfMemory, ErrBadSyntax, ErrPermissionDenied, ErrDamagedFile and
-// ErrNotFound are UCI errors re-exported by this package.
-var (
-	// ErrOutOfMemory is returned by UCI when the host is out of memory.
-	ErrOutOfMemory = uci.ErrOutOfMemory
-	// ErrBadSyntax is returned by UCI when the configuration has invalid
-	// syntax.
-	ErrBadSyntax = uci.ErrBadSyntax
-	// ErrPermissionDenied is returned when a UCI operation is not permitted.
-	ErrPermissionDenied = uci.ErrPermissionDenied
-	// ErrDamagedFile is returned when a UCI configuration file is damaged.
-	ErrDamagedFile = uci.ErrDamagedFile
-	// ErrNotFound is returned when a UCI section or option does not exist.
-	ErrNotFound = uci.ErrNotFound
+	ErrArgumentsMalformed = uci.ErrArgumentsMalformed
+	// ErrMemoryRanDry is returned by UCI when the host is out of memory.
+	ErrMemoryRanDry = uci.ErrMemoryRanDry
+	// ErrPermissionsMissed is returned when a UCI operation is not permitted.
+	ErrPermissionsMissed = uci.ErrPermissionsMissed
+	// ErrContentsDamaged is returned when UCI configuration cannot be read or
+	// mapped to a Node or NodeList.
+	ErrContentsDamaged = uci.ErrContentsDamaged
+	// ErrPathNotFound is returned when a UCI section or option does not exist.
+	ErrPathNotFound = uci.ErrPathNotFound
+	// ErrUtilityNotInstalled is returned when a required utility is missing.
+	ErrUtilityNotInstalled = uci.ErrUtilityNotInstalled
 )
 
 // Configuerer is the subset of the UCI client used to read and modify
@@ -131,14 +119,12 @@ type SSH struct {
 // it. The caller must be closed when no longer needed.
 func NewSSH(config SSHConfig) (*SSH, error) {
 	r, err := rpc.NewSSH(rpc.SSHConfig{
-		User: config.User,
-		Host: config.Host,
-		Port: config.Port,
-		Auth: config.Auth,
-
+		User:     config.User,
+		Host:     config.Host,
+		Port:     config.Port,
+		Auth:     config.Auth,
 		Callback: config.Callback,
-
-		Timeout: config.Timeout,
+		Timeout:  config.Timeout,
 	})
 	if err != nil {
 		return nil, err
@@ -160,6 +146,8 @@ type Service struct {
 // controls the passwall2 init.d service on the host reached through the
 // given caller. If no caller is provided, a default connection is used.
 func New(remote ...Caller) *Service {
+	const target = "passwall2"
+
 	var r Caller
 
 	if len(remote) != 0 {
@@ -181,12 +169,7 @@ func New(remote ...Caller) *Service {
 // Close releases the connection used by the Service. The Service must not be
 // used afterwards.
 func (s *Service) Close() error {
-	err := s.remote.Close()
-	if err != nil {
-		return err
-	}
-
-	return nil
+	return s.remote.Close()
 }
 
 // LeadNode is a no Context variation of [Service.LeadNodeContext].
@@ -219,7 +202,7 @@ func (s *Service) LeadNodeContext(ctx context.Context) (Node, error) {
 
 		node, ok := toNode(sections)
 		if !ok {
-			return Node{}, ErrCantConvert
+			return Node{}, fmt.Errorf("%s: %w", module, ErrContentsDamaged)
 		}
 
 		return node, nil
@@ -237,7 +220,7 @@ func (s *Service) ChangeLeadNode(id string) error {
 // restarted again. id must be a node ID produced by this package.
 func (s *Service) ChangeLeadNodeContext(ctx context.Context, id string) (err error) {
 	if strings.TrimSpace(id) == "" {
-		return fmt.Errorf("%w, %w", ErrInvalidArgument, ErrMalformedID)
+		return fmt.Errorf("%s: %w", module, ErrArgumentsMalformed)
 	}
 
 	path := []string{"@global[0]", "node"}
@@ -261,7 +244,7 @@ func (s *Service) ChangeLeadNodeContext(ctx context.Context, id string) (err err
 		if err != nil {
 			e := s.revertChangesContext(context.WithoutCancel(ctx), path...)
 			if e != nil {
-				err = fmt.Errorf("%w ... revert stalled. %w", err, e)
+				err = errors.Join(err, fmt.Errorf("%s: revert stalled: %w", module, e))
 			}
 		}
 	}()
@@ -308,7 +291,7 @@ func (s *Service) AllNodes() (NodeList, error) {
 }
 
 // AllNodesContext returns every node defined in the Passwall2 configuration.
-// It returns [ErrCantConvert] when the configuration holds no nodes.
+// It returns [ErrContentsDamaged] when the configuration holds no nodes.
 func (s *Service) AllNodesContext(ctx context.Context) (NodeList, error) {
 	config, err := s.config.ShowContext(ctx)
 	if err != nil {
@@ -317,7 +300,7 @@ func (s *Service) AllNodesContext(ctx context.Context) (NodeList, error) {
 
 	nodes, ok := toNodeList(config)
 	if !ok {
-		return NodeList{}, ErrCantConvert
+		return NodeList{}, fmt.Errorf("%s: %w", module, ErrContentsDamaged)
 	}
 
 	return nodes, nil
@@ -329,8 +312,8 @@ func (s *Service) AllSubscriptions() (SubscriptionList, error) {
 }
 
 // AllSubscriptionsContext returns every subscription defined in the Passwall2
-// configuration. It returns [ErrCantConvert] when the configuration holds no
-// subscriptions.
+// configuration. It returns [ErrContentsDamaged] when the configuration holds
+// no subscriptions.
 func (s *Service) AllSubscriptionsContext(ctx context.Context) (SubscriptionList, error) {
 	config, err := s.config.ShowContext(ctx)
 	if err != nil {
@@ -339,7 +322,7 @@ func (s *Service) AllSubscriptionsContext(ctx context.Context) (SubscriptionList
 
 	subscriptions, ok := toSubscriptionList(config)
 	if !ok {
-		return SubscriptionList{}, ErrCantConvert
+		return SubscriptionList{}, fmt.Errorf("%s: %w", module, ErrContentsDamaged)
 	}
 
 	return subscriptions, nil

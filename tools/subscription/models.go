@@ -12,9 +12,8 @@ const (
 // Result is the outcome of refreshing a single subscription.
 type Result struct {
 	subscription string
-
-	status int
-	error  error
+	status       int
+	error        error
 }
 
 // Subscription returns the ID of the subscription that was refreshed.

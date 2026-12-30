@@ -3,9 +3,11 @@ package test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 
+	"github.com/nomssc/go-openwrt/tools/rpc"
 	"github.com/stretchr/testify/require"
 )
 
@@ -85,8 +87,7 @@ func Test_Test_PingURLContext_NoIDs_Unit(t *testing.T) {
 
 	result, err := s.PingURLContext(context.Background())
 
-	require.ErrorIs(t, err, ErrInvalidArgument)
-	require.ErrorIs(t, err, ErrMalformedID)
+	require.ErrorIs(t, err, ErrArgumentsMalformed)
 	require.Nil(t, result)
 }
 
@@ -97,8 +98,7 @@ func Test_Test_PingURLContext_BlankID_Unit(t *testing.T) {
 
 	result, err := s.PingURLContext(context.Background(), "  ")
 
-	require.ErrorIs(t, err, ErrInvalidArgument)
-	require.ErrorIs(t, err, ErrMalformedID)
+	require.ErrorIs(t, err, ErrArgumentsMalformed)
 	require.Nil(t, result)
 }
 
@@ -119,8 +119,8 @@ func Test_Test_PingURLContext_Single_Unit(t *testing.T) {
 	require.Nil(t, r.Error())
 
 	require.Len(t, inv.queries, 1)
-	require.Equal(t, script, inv.queries[0].command)
-	require.Equal(t, []string{strategy, "node1"}, inv.queries[0].args)
+	require.Equal(t, "/usr/share/passwall2/test.sh", inv.queries[0].command)
+	require.Equal(t, []string{"url_test_node", "node1"}, inv.queries[0].args)
 }
 
 // Test_Test_PingURLContext_Multiple tests measuring multiple nodes delivers
@@ -163,10 +163,29 @@ func Test_Test_PingURLContext_QueryError_Unit(t *testing.T) {
 	require.Equal(t, "node1", r.Proxy())
 	require.Equal(t, StatusFailure, r.Status())
 	require.ErrorIs(t, r.Error(), boom)
+	require.EqualError(t, r.Error(), "script failed")
+}
+
+// Test_Test_PingURLContext_UtilityNotInstalled tests that a missing utility is
+// classified as ErrUtilityNotInstalled.
+func Test_Test_PingURLContext_UtilityNotInstalled_Unit(t *testing.T) {
+	inv := &fakeCaller{err: fmt.Errorf("go-rpc: %w", rpc.ErrUtilityNotInstalled)}
+	s := &Test{remote: inv}
+
+	result, err := s.PingURLContext(context.Background(), "node1")
+
+	require.NoError(t, err)
+	require.NotNil(t, result)
+
+	r := <-result
+	require.Equal(t, "node1", r.Proxy())
+	require.Equal(t, StatusFailure, r.Status())
+	require.ErrorIs(t, r.Error(), ErrUtilityNotInstalled)
+	require.EqualError(t, r.Error(), "test: utility is not installed")
 }
 
 // Test_Test_PingURLContext_CantConvert tests that unparseable script output
-// delivers a State with StatusFailure and ErrCantConvert.
+// delivers a State with StatusFailure and ErrContentsDamaged.
 func Test_Test_PingURLContext_CantConvert_Unit(t *testing.T) {
 	inv := &fakeCaller{out: "not-a-state"}
 	s := &Test{remote: inv}
@@ -179,5 +198,24 @@ func Test_Test_PingURLContext_CantConvert_Unit(t *testing.T) {
 	r := <-result
 	require.Equal(t, "node1", r.Proxy())
 	require.Equal(t, StatusFailure, r.Status())
-	require.ErrorIs(t, r.Error(), ErrCantConvert)
+	require.ErrorIs(t, r.Error(), ErrContentsDamaged)
+	require.EqualError(t, r.Error(), "test: contents are damaged")
+}
+
+// Test_Test_PingURLContext_TimedOut tests that an unexpected HTTP status
+// delivers a State with StatusFailure and ErrTimedOut.
+func Test_Test_PingURLContext_TimedOut_Unit(t *testing.T) {
+	inv := &fakeCaller{out: "503:5"}
+	s := &Test{remote: inv}
+
+	result, err := s.PingURLContext(context.Background(), "node1")
+
+	require.NoError(t, err)
+	require.NotNil(t, result)
+
+	r := <-result
+	require.Equal(t, "node1", r.Proxy())
+	require.Equal(t, StatusFailure, r.Status())
+	require.ErrorIs(t, r.Error(), ErrTimedOut)
+	require.EqualError(t, r.Error(), "test: timed out")
 }

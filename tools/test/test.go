@@ -20,33 +20,22 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-const (
-	limit    = 10
-	script   = "/usr/share/passwall2/test.sh"
-	strategy = "url_test_node"
-)
+const module = "passwall-test"
 
-// ErrInvalidArgument, ErrMalformedID, ErrTimedOut, ErrNotInstalled,
-// ErrConnectionUnavailable and ErrCantConvert are sentinel errors returned by
-// this package.
+// ErrArgumentsMalformed, ErrTimedOut, ErrUtilityNotInstalled and
+// ErrContentsDamaged are sentinel errors returned by this package.
 var (
-	// ErrInvalidArgument is returned when an argument is empty or otherwise
+	// ErrArgumentsMalformed is returned when an argument is empty or otherwise
 	// unusable.
-	ErrInvalidArgument = errors.New("test: invalid argument")
-	// ErrMalformedID is returned when a node ID is blank.
-	ErrMalformedID = errors.New("malformed id")
-
+	ErrArgumentsMalformed = errors.New("arguments are malformed")
 	// ErrTimedOut is returned when a node answers with an unexpected HTTP
 	// status code.
-	ErrTimedOut = errors.New("test: timed out")
-
-	// ErrNotInstalled is returned when the test script is missing on the host.
-	ErrNotInstalled = errors.New("test: not installed")
-	// ErrConnectionUnavailable is returned when the host cannot be reached.
-	ErrConnectionUnavailable = errors.New("test: connection unavailable")
-
-	// ErrCantConvert is returned when the script output cannot be parsed.
-	ErrCantConvert = errors.New("test: can't convert")
+	ErrTimedOut = errors.New("timed out")
+	// ErrUtilityNotInstalled is returned when the test script or its runtime is
+	// missing on the host.
+	ErrUtilityNotInstalled = errors.New("utility is not installed")
+	// ErrContentsDamaged is returned when the script output cannot be parsed.
+	ErrContentsDamaged = errors.New("contents are damaged")
 )
 
 // Caller runs an external command and returns its trimmed standard output.
@@ -66,13 +55,10 @@ type SSHConfig struct {
 	Host string
 	// Port is the remote TCP port.
 	Port string
-
 	// Auth lists the authentication methods offered to the server.
 	Auth []ssh.AuthMethod
-
 	// Callback verifies the server host key. It must not be nil.
 	Callback ssh.HostKeyCallback
-
 	// Timeout bounds the initial TCP dial.
 	Timeout time.Duration
 }
@@ -88,14 +74,12 @@ type SSH struct {
 // it. The caller must be closed when no longer needed.
 func NewSSH(config SSHConfig) (*SSH, error) {
 	r, err := rpc.NewSSH(rpc.SSHConfig{
-		User: config.User,
-		Host: config.Host,
-		Port: config.Port,
-		Auth: config.Auth,
-
+		User:     config.User,
+		Host:     config.Host,
+		Port:     config.Port,
+		Auth:     config.Auth,
 		Callback: config.Callback,
-
-		Timeout: config.Timeout,
+		Timeout:  config.Timeout,
 	})
 	if err != nil {
 		return nil, err
@@ -132,12 +116,7 @@ func New(remote ...Caller) *Test {
 // Close releases the connection used by the Test. The Test must not be used
 // afterwards.
 func (t *Test) Close() error {
-	err := t.remote.Close()
-	if err != nil {
-		return err
-	}
-
-	return nil
+	return t.remote.Close()
 }
 
 // PingURL is a no Context variation of [Test.PingURLContext].
@@ -151,13 +130,19 @@ func (t *Test) PingURL(id ...string) (<-chan State, error) {
 // Config.ConcurrencyLimit measurements run at once. At least one ID is
 // required.
 func (t *Test) PingURLContext(ctx context.Context, id ...string) (<-chan State, error) {
+	const (
+		limit    = 10
+		script   = "/usr/share/passwall2/test.sh"
+		strategy = "url_test_node"
+	)
+
 	if len(id) == 0 {
-		return nil, fmt.Errorf("%w, %w", ErrInvalidArgument, ErrMalformedID)
+		return nil, fmt.Errorf("%s: %w", module, ErrArgumentsMalformed)
 	}
 
 	for _, i := range id {
 		if !validation.IsValidSection(i) {
-			return nil, fmt.Errorf("%w, %w", ErrInvalidArgument, ErrMalformedID)
+			return nil, fmt.Errorf("%s: %w", module, ErrArgumentsMalformed)
 		}
 	}
 
@@ -194,20 +179,18 @@ func (t *Test) PingURLContext(ctx context.Context, id ...string) (<-chan State, 
 				)
 				if err != nil {
 					out <- State{
-						proxy: i,
-
+						proxy:  i,
 						status: StatusFailure,
-						error:  fmt.Errorf("test: %w", err),
+						error:  wrapError(err),
 					}
 				}
 
 				state, ok := toState(raw)
 				if !ok {
 					out <- State{
-						proxy: i,
-
+						proxy:  i,
 						status: StatusFailure,
-						error:  ErrCantConvert,
+						error:  fmt.Errorf("%s: %w", module, ErrContentsDamaged),
 					}
 				}
 
@@ -218,7 +201,7 @@ func (t *Test) PingURLContext(ctx context.Context, id ...string) (<-chan State, 
 					state.status = StatusOK
 				default:
 					state.status = StatusFailure
-					state.error = ErrTimedOut
+					state.error = fmt.Errorf("%s: %w", module, ErrTimedOut)
 				}
 
 				out <- state
@@ -229,4 +212,13 @@ func (t *Test) PingURLContext(ctx context.Context, id ...string) (<-chan State, 
 	}()
 
 	return out, nil
+}
+
+func wrapError(err error) error {
+	switch {
+	case errors.Is(err, rpc.ErrUtilityNotInstalled):
+		return fmt.Errorf("%s: %w", module, ErrUtilityNotInstalled)
+	default:
+		return err
+	}
 }

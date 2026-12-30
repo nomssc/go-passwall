@@ -24,12 +24,10 @@ type Node struct {
 	name     string
 	protocol string
 	group    string
-
-	status int
-	error  error
-
-	delay time.Duration
-	code  int
+	status   int
+	error    error
+	delay    time.Duration
+	code     int
 
 	data service.Node
 }
@@ -150,9 +148,8 @@ func (n NodeList) Count() int {
 // Subscription is a Passwall2 subscription. The status and error fields are
 // populated only by RefreshContext.
 type Subscription struct {
-	id   string
-	name string
-
+	id     string
+	name   string
 	status int
 	error  error
 

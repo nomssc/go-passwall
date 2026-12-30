@@ -157,7 +157,7 @@ func Test_Service_LeadNodeContext_CustomFails_Unit(t *testing.T) {
 
 	node, err := s.LeadNodeContext(context.Background())
 
-	require.ErrorIs(t, err, ErrCantConvert)
+	require.ErrorIs(t, err, ErrContentsDamaged)
 	require.Equal(t, "", node.ID())
 }
 
@@ -178,8 +178,7 @@ func Test_Service_ChangeLeadNodeContext_BlankID_Unit(t *testing.T) {
 
 	err := s.ChangeLeadNodeContext(context.Background(), "   ")
 
-	require.ErrorIs(t, err, ErrInvalidArgument)
-	require.ErrorIs(t, err, ErrMalformedID)
+	require.ErrorIs(t, err, ErrArgumentsMalformed)
 }
 
 func Test_Service_StartContext_Unit(t *testing.T) {
@@ -244,8 +243,7 @@ func Test_Service_ChangeLeadNode_BlankID_Unit(t *testing.T) {
 
 	err := s.ChangeLeadNode("   ")
 
-	require.ErrorIs(t, err, ErrInvalidArgument)
-	require.ErrorIs(t, err, ErrMalformedID)
+	require.ErrorIs(t, err, ErrArgumentsMalformed)
 	require.Equal(t, 0, ctrl.calls)
 }
 
@@ -256,7 +254,7 @@ func Test_Service_AllNodes_Unit(t *testing.T) {
 
 	nodes, err := s.AllNodes()
 
-	require.ErrorIs(t, err, ErrCantConvert)
+	require.ErrorIs(t, err, ErrContentsDamaged)
 	require.Equal(t, 0, nodes.Count())
 }
 
@@ -267,7 +265,7 @@ func Test_Service_AllSubscriptions_Unit(t *testing.T) {
 
 	subs, err := s.AllSubscriptions()
 
-	require.ErrorIs(t, err, ErrCantConvert)
+	require.ErrorIs(t, err, ErrContentsDamaged)
 	require.Equal(t, 0, subs.Count())
 }
 

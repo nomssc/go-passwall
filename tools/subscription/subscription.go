@@ -19,24 +19,15 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-const (
-	limit  = 10
-	binary = "lua"
-	script = "/usr/share/passwall2/subscribe.lua"
-)
+const module = "passwall-subscription"
 
 var (
-	// ErrInvalidArgument is returned when an argument is empty or otherwise
+	// ErrArgumentsMalformed is returned when an argument is empty or otherwise
 	// unusable.
-	ErrInvalidArgument = errors.New("subscription: invalid argument")
-	// ErrMalformedID is returned when a subscription ID is blank.
-	ErrMalformedID = errors.New("malformed id")
-
-	// ErrNotInstalled is returned when lua or the script is missing on the
-	// host.
-	ErrNotInstalled = errors.New("subscription: not installed")
-	// ErrConnectionUnavailable is returned when the host cannot be reached.
-	ErrConnectionUnavailable = errors.New("subscription: connection unavailable")
+	ErrArgumentsMalformed = errors.New("arguments are malformed")
+	// ErrUtilityNotInstalled is returned when lua or the script is missing on
+	// the host.
+	ErrUtilityNotInstalled = errors.New("utility is not installed")
 )
 
 // Caller runs an external command and returns its trimmed standard output.
@@ -56,13 +47,10 @@ type SSHConfig struct {
 	Host string
 	// Port is the remote TCP port.
 	Port string
-
 	// Auth lists the authentication methods offered to the server.
 	Auth []ssh.AuthMethod
-
 	// Callback verifies the server host key. It must not be nil.
 	Callback ssh.HostKeyCallback
-
 	// Timeout bounds the initial TCP dial.
 	Timeout time.Duration
 }
@@ -78,14 +66,12 @@ type SSH struct {
 // it. The caller must be closed when no longer needed.
 func NewSSH(config SSHConfig) (*SSH, error) {
 	r, err := rpc.NewSSH(rpc.SSHConfig{
-		User: config.User,
-		Host: config.Host,
-		Port: config.Port,
-		Auth: config.Auth,
-
+		User:     config.User,
+		Host:     config.Host,
+		Port:     config.Port,
+		Auth:     config.Auth,
 		Callback: config.Callback,
-
-		Timeout: config.Timeout,
+		Timeout:  config.Timeout,
 	})
 	if err != nil {
 		return nil, err
@@ -122,12 +108,7 @@ func New(remote ...Caller) *Subscription {
 // Close releases the connection used by the Subscription. The Subscription
 // must not be used afterwards.
 func (s *Subscription) Close() error {
-	err := s.remote.Close()
-	if err != nil {
-		return err
-	}
-
-	return nil
+	return s.remote.Close()
 }
 
 // Refresh is a no Context variation of [Subscription.RefreshContext].
@@ -139,13 +120,19 @@ func (s *Subscription) Refresh(id ...string) (<-chan Result, error) {
 // Result per subscription on the returned channel. The channel is closed once
 // every update has been delivered or ctx is done. At least one ID is required.
 func (s *Subscription) RefreshContext(ctx context.Context, id ...string) (<-chan Result, error) {
+	const (
+		limit  = 10
+		binary = "lua"
+		script = "/usr/share/passwall2/subscribe.lua"
+	)
+
 	if len(id) == 0 {
-		return nil, fmt.Errorf("%w, %w", ErrInvalidArgument, ErrMalformedID)
+		return nil, fmt.Errorf("%s: %w", module, ErrArgumentsMalformed)
 	}
 
 	for _, i := range id {
 		if !validation.IsValidSection(i) {
-			return nil, fmt.Errorf("%w, %w", ErrInvalidArgument, ErrMalformedID)
+			return nil, fmt.Errorf("%s: %w", module, ErrArgumentsMalformed)
 		}
 	}
 
@@ -185,7 +172,7 @@ func (s *Subscription) RefreshContext(ctx context.Context, id ...string) (<-chan
 						subscription: i,
 
 						status: StatusFailure,
-						error:  fmt.Errorf("subscription: %w", err),
+						error:  wrapError(err),
 					}
 				}
 
@@ -202,4 +189,13 @@ func (s *Subscription) RefreshContext(ctx context.Context, id ...string) (<-chan
 	}()
 
 	return out, nil
+}
+
+func wrapError(err error) error {
+	switch {
+	case errors.Is(err, rpc.ErrUtilityNotInstalled):
+		return fmt.Errorf("%s: %w", module, ErrUtilityNotInstalled)
+	default:
+		return err
+	}
 }
