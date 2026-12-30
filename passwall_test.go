@@ -99,10 +99,6 @@ func (f *fakeCaller) Close() error {
 	return f.closeErr
 }
 
-func newPasswall(remote ...Caller) *Passwall {
-	return New(remote...)
-}
-
 // Test_Passwall_Close_Unit tests that Close releases the remote caller.
 func Test_Passwall_Close_Unit(t *testing.T) {
 	conn := &fakeCaller{}
@@ -179,8 +175,7 @@ func Test_Passwall_ChangeLeadNodeContext_BlankID_Unit(t *testing.T) {
 
 	err := p.ChangeLeadNodeContext(context.Background(), "   ")
 
-	require.ErrorIs(t, err, ErrInvalidArgument)
-	require.ErrorIs(t, err, ErrMalformedID)
+	require.ErrorIs(t, err, ErrArgumentsMalformed)
 }
 
 // Test_Passwall_AllNodesContext_Unit tests AllNodesContext delegates to the
@@ -230,8 +225,7 @@ func Test_Passwall_PingContext_Empty_Unit(t *testing.T) {
 
 	nodes, err := p.PingContext(context.Background())
 
-	require.ErrorIs(t, err, ErrInvalidArgument)
-	require.ErrorIs(t, err, ErrMalformedNode)
+	require.ErrorIs(t, err, ErrArgumentsMalformed)
 	require.Nil(t, nodes)
 }
 
@@ -264,8 +258,7 @@ func Test_Passwall_RefreshContext_Empty_Unit(t *testing.T) {
 
 	subs, err := p.RefreshContext(context.Background())
 
-	require.ErrorIs(t, err, ErrInvalidArgument)
-	require.ErrorIs(t, err, ErrMalformedSubscription)
+	require.ErrorIs(t, err, ErrArgumentsMalformed)
 	require.Nil(t, subs)
 }
 
@@ -399,8 +392,7 @@ func Test_Passwall_ChangeLeadNode_BlankID_Unit(t *testing.T) {
 
 	err := p.ChangeLeadNode("   ")
 
-	require.ErrorIs(t, err, ErrInvalidArgument)
-	require.ErrorIs(t, err, ErrMalformedID)
+	require.ErrorIs(t, err, ErrArgumentsMalformed)
 }
 
 // Test_Passwall_AllNodes_Unit tests AllNodes delegates to AllNodesContext.

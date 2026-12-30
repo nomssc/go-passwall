@@ -12,7 +12,6 @@ package gopasswall
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -25,39 +24,27 @@ import (
 	"github.com/nomssc/go-openwrt/tools/rpc"
 )
 
-// ErrInvalidArgument, ErrMalformedID, ErrMalformedNode and
-// ErrMalformedSubscription are sentinel errors returned by this package.
+const module = "go-passwall"
+
+// ErrArgumentsMalformed, ErrMemoryRanDry, ErrPermissionsMissed,
+// ErrContentsDamaged, ErrPathNotFound and ErrUtilityNotInstalled are sentinel
+// errors returned by this package.
 var (
-	// ErrInvalidArgument is returned when an argument is empty or otherwise
+	// ErrArgumentsMalformed is returned when an argument is empty or otherwise
 	// unusable.
-	ErrInvalidArgument = errors.New("passwall: invalid argument")
-
-	// ErrMalformedID is returned when a node ID is blank.
-	ErrMalformedID = errors.New("malformed id")
-	// ErrMalformedNode is returned when a Node was not produced by this
-	// package.
-	ErrMalformedNode = errors.New("malformed node")
-	// ErrMalformedSubscription is returned when a Subscription was not
-	// produced by this package.
-	ErrMalformedSubscription = errors.New("malformed subscription")
-)
-
-// ErrOutOfMemory, ErrBadSyntax, ErrPermissionDenied, ErrDamagedFile and
-// ErrNotFound are UCI errors re-exported by this package.
-var (
-	// ErrOutOfMemory is returned when the host is out of memory.
-	ErrOutOfMemory = service.ErrOutOfMemory
-	// ErrBadSyntax is returned when the Passwall2 configuration has invalid
-	// syntax.
-	ErrBadSyntax = service.ErrBadSyntax
-	// ErrPermissionDenied is returned when an operation is not permitted.
-	ErrPermissionDenied = service.ErrPermissionDenied
-	// ErrDamagedFile is returned when a Passwall2 configuration file is
-	// damaged.
-	ErrDamagedFile = service.ErrDamagedFile
-	// ErrNotFound is returned when a node, subscription, or option does not
+	ErrArgumentsMalformed = service.ErrArgumentsMalformed
+	// ErrMemoryRanDry is returned when the host is out of memory.
+	ErrMemoryRanDry = service.ErrMemoryRanDry
+	// ErrPermissionsMissed is returned when an operation is not permitted.
+	ErrPermissionsMissed = service.ErrPermissionsMissed
+	// ErrContentsDamaged is returned when a Passwall2 configuration cannot be
+	// read or parsed.
+	ErrContentsDamaged = service.ErrContentsDamaged
+	// ErrPathNotFound is returned when a node, subscription, or option does not
 	// exist.
-	ErrNotFound = service.ErrNotFound
+	ErrPathNotFound = service.ErrPathNotFound
+	// ErrUtilityNotInstalled is returned when a required utility is missing.
+	ErrUtilityNotInstalled = service.ErrUtilityNotInstalled
 )
 
 var (
@@ -136,13 +123,10 @@ type SSHConfig struct {
 	Host string
 	// Port is the remote TCP port.
 	Port string
-
 	// Auth lists the authentication methods offered to the server.
 	Auth []ssh.AuthMethod
-
 	// Callback verifies the server host key. It must not be nil.
 	Callback ssh.HostKeyCallback
-
 	// Timeout bounds the initial TCP dial.
 	Timeout time.Duration
 }
@@ -158,14 +142,12 @@ type SSH struct {
 // it. The caller must be closed when no longer needed.
 func NewSSH(config SSHConfig) (*SSH, error) {
 	r, err := rpc.NewSSH(rpc.SSHConfig{
-		User: config.User,
-		Host: config.Host,
-		Port: config.Port,
-		Auth: config.Auth,
-
+		User:     config.User,
+		Host:     config.Host,
+		Port:     config.Port,
+		Auth:     config.Auth,
 		Callback: config.Callback,
-
-		Timeout: config.Timeout,
+		Timeout:  config.Timeout,
 	})
 	if err != nil {
 		return nil, err
@@ -209,12 +191,7 @@ func New(remote ...Caller) *Passwall {
 // Close releases the connection used by the Passwall. The Passwall must not be
 // used afterwards.
 func (p *Passwall) Close() error {
-	err := p.remote.Close()
-	if err != nil {
-		return err
-	}
-
-	return nil
+	return p.remote.Close()
 }
 
 // LeadNode is a no Context variation of [Passwall.LeadNodeContext].
@@ -248,7 +225,7 @@ func (p *Passwall) LeadNodeContext(ctx context.Context) (Node, error) {
 // AllNodesContext or one of the presets.
 func (p *Passwall) ChangeLeadNodeContext(ctx context.Context, id string) error {
 	if strings.TrimSpace(id) == "" {
-		return fmt.Errorf("%w, %w", ErrInvalidArgument, ErrMalformedID)
+		return fmt.Errorf("%s: %w", module, ErrArgumentsMalformed)
 	}
 
 	err := p.service.ChangeLeadNodeContext(ctx, id)
@@ -297,7 +274,7 @@ func (p *Passwall) AllSubscriptionsContext(ctx context.Context) (SubscriptionLis
 // package.
 func (p *Passwall) PingContext(ctx context.Context, node ...Node) (<-chan Node, error) {
 	if len(node) == 0 {
-		return nil, fmt.Errorf("%w, %w", ErrInvalidArgument, ErrMalformedNode)
+		return nil, fmt.Errorf("%s: %w", module, ErrArgumentsMalformed)
 	}
 
 	ids := make([]string, 0, len(node))
@@ -315,7 +292,7 @@ func (p *Passwall) PingContext(ctx context.Context, node ...Node) (<-chan Node, 
 		return nil, err
 	}
 	if states == nil {
-		return nil, fmt.Errorf("passwall: states channel is unusable")
+		return nil, fmt.Errorf("%s: states channel is unusable", module)
 	}
 
 	out := make(chan Node, len(node))
@@ -357,7 +334,7 @@ func (p *Passwall) PingContext(ctx context.Context, node ...Node) (<-chan Node, 
 // subscription must have been produced by this package.
 func (p *Passwall) RefreshContext(ctx context.Context, subscription ...Subscription) (<-chan Subscription, error) {
 	if len(subscription) == 0 {
-		return nil, fmt.Errorf("%w, %w", ErrInvalidArgument, ErrMalformedSubscription)
+		return nil, fmt.Errorf("%s: %w", module, ErrArgumentsMalformed)
 	}
 
 	ids := make([]string, 0, len(subscription))
@@ -375,7 +352,7 @@ func (p *Passwall) RefreshContext(ctx context.Context, subscription ...Subscript
 		return nil, err
 	}
 	if results == nil {
-		return nil, fmt.Errorf("passwall: results channel is unusable")
+		return nil, fmt.Errorf("%s: results channel is unusable", module)
 	}
 
 	out := make(chan Subscription, len(subscription))

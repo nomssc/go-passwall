@@ -15,13 +15,11 @@ const (
 
 // State is the result of measuring a single node.
 type State struct {
-	proxy string
-
+	proxy  string
 	status int
 	error  error
-
-	delay time.Duration
-	code  int
+	delay  time.Duration
+	code   int
 }
 
 // Proxy returns the ID of the node that was measured.
@@ -36,7 +34,6 @@ func (s State) Status() int {
 
 // Error describes why the measurement failed, or nil on success.
 func (s State) Error() error {
-
 	return s.error
 }
 

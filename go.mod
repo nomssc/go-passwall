@@ -3,7 +3,7 @@ module github.com/nomssc/go-passwall
 go 1.22.0
 
 require (
-	github.com/nomssc/go-openwrt v0.2.2
+	github.com/nomssc/go-openwrt v0.3.0
 	github.com/stretchr/testify v1.12.1
 	golang.org/x/crypto v0.33.0
 )

@@ -1,5 +1,5 @@
-github.com/nomssc/go-openwrt v0.2.2 h1:NQxzRdi11EtMgiU1BT46dF6PX7M1kFZrhFeZUMHVnzQ=
-github.com/nomssc/go-openwrt v0.2.2/go.mod h1:08oSzsag+FjRxPMtRlh7+7nF4M2pB/9efld3iBWOKbQ=
+github.com/nomssc/go-openwrt v0.3.0 h1:Z9KO2sKrCsYyh/erEK6qdN+di6IQufdQLFMrACZxwlk=
+github.com/nomssc/go-openwrt v0.3.0/go.mod h1:08oSzsag+FjRxPMtRlh7+7nF4M2pB/9efld3iBWOKbQ=
 github.com/stretchr/testify v1.12.1 h1:EuwCh5fleGS7H32xRwO3wRGT7DxrDhLAT6FF8MpWDWE=
 github.com/stretchr/testify v1.12.1/go.mod h1:MDEgiDPPsNp5cuIrHPPCyornHKgEVbtFUmoNlxoYthg=
 go.yaml.in/yaml/v3 v3.0.5 h1:N6y/pJk8buWs9NY5ERU2HSMfm+IuD/OtfdAnq6kESPw=

@@ -3,9 +3,11 @@ package subscription
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 
+	"github.com/nomssc/go-openwrt/tools/rpc"
 	"github.com/stretchr/testify/require"
 )
 
@@ -43,10 +45,6 @@ func (m *fakeCaller) Close() error {
 	return m.closeErr
 }
 
-func newSubscription(remote ...Caller) *Subscription {
-	return New(remote...)
-}
-
 // Test_Subscription_Close_Unit tests that Close releases the remote caller.
 func Test_Subscription_Close_Unit(t *testing.T) {
 	conn := &fakeCaller{}
@@ -76,8 +74,7 @@ func Test_Subscription_RefreshContext_NoIDs_Unit(t *testing.T) {
 
 	result, err := s.RefreshContext(context.Background())
 
-	require.ErrorIs(t, err, ErrInvalidArgument)
-	require.ErrorIs(t, err, ErrMalformedID)
+	require.ErrorIs(t, err, ErrArgumentsMalformed)
 	require.Nil(t, result)
 }
 
@@ -88,8 +85,7 @@ func Test_Subscription_RefreshContext_BlankID_Unit(t *testing.T) {
 
 	result, err := s.RefreshContext(context.Background(), "  ")
 
-	require.ErrorIs(t, err, ErrInvalidArgument)
-	require.ErrorIs(t, err, ErrMalformedID)
+	require.ErrorIs(t, err, ErrArgumentsMalformed)
 	require.Nil(t, result)
 }
 
@@ -110,8 +106,8 @@ func Test_Subscription_RefreshContext_Single_Unit(t *testing.T) {
 	require.Nil(t, r.Error())
 
 	require.Len(t, inv.queries, 1)
-	require.Equal(t, binary, inv.queries[0].command)
-	require.Equal(t, []string{script, "start", "mysub"}, inv.queries[0].args)
+	require.Equal(t, "lua", inv.queries[0].command)
+	require.Equal(t, []string{"/usr/share/passwall2/subscribe.lua", "start", "mysub"}, inv.queries[0].args)
 }
 
 // Test_Subscription_RefreshContext_Multiple tests refreshing multiple
@@ -154,4 +150,23 @@ func Test_Subscription_RefreshContext_QueryError_Unit(t *testing.T) {
 	require.Equal(t, "mysub", r.Subscription())
 	require.Equal(t, StatusFailure, r.Status())
 	require.ErrorIs(t, r.Error(), boom)
+	require.EqualError(t, r.Error(), "script failed")
+}
+
+// Test_Subscription_RefreshContext_UtilityNotInstalled tests that a missing
+// utility is classified as ErrUtilityNotInstalled.
+func Test_Subscription_RefreshContext_UtilityNotInstalled_Unit(t *testing.T) {
+	inv := &fakeCaller{err: fmt.Errorf("go-rpc: %w", rpc.ErrUtilityNotInstalled)}
+	s := &Subscription{remote: inv}
+
+	result, err := s.RefreshContext(context.Background(), "mysub")
+
+	require.NoError(t, err)
+	require.NotNil(t, result)
+
+	r := <-result
+	require.Equal(t, "mysub", r.Subscription())
+	require.Equal(t, StatusFailure, r.Status())
+	require.ErrorIs(t, r.Error(), ErrUtilityNotInstalled)
+	require.EqualError(t, r.Error(), "passwall-subscription: utility is not installed")
 }
