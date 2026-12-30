@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/nomssc/go-passwall/tools/service"
 	"github.com/nomssc/go-passwall/tools/subscription"
@@ -86,17 +87,81 @@ func (f *fakeUpdater) RefreshContext(ctx context.Context, id ...string) (<-chan 
 type fakeCaller struct {
 	closed   bool
 	closeErr error
+
+	onQueryContext func(ctx context.Context, command string, arguments []string) (string, error)
 }
 
 func (f *fakeCaller) Query(command string, arguments []string) (string, error) {
 	return "", nil
 }
 func (f *fakeCaller) QueryContext(ctx context.Context, command string, arguments []string) (string, error) {
+	if f.onQueryContext != nil {
+		return f.onQueryContext(ctx, command, arguments)
+	}
 	return "", nil
 }
 func (f *fakeCaller) Close() error {
 	f.closed = true
 	return f.closeErr
+}
+
+// Test_Passwall_NewWithConfig_TestConfig_Unit tests that the test config is
+// passed to the measurer.
+func Test_Passwall_NewWithConfig_TestConfig_Unit(t *testing.T) {
+	caller := &fakeCaller{
+		onQueryContext: func(ctx context.Context, command string, arguments []string) (string, error) {
+			<-ctx.Done()
+			return "", ctx.Err()
+		},
+	}
+	p := NewWithConfig(Config{
+		Test: test.Config{ProbeTimeout: 20 * time.Millisecond},
+	}, caller)
+	defer func() { require.NoError(t, p.Close()) }()
+
+	nodes, err := p.PingContext(context.Background(), Node{id: "node1"})
+	require.NoError(t, err)
+
+	select {
+	case node, ok := <-nodes:
+		require.True(t, ok)
+		require.Equal(t, StatusFailure, node.Status())
+		require.ErrorIs(t, node.Error(), ErrTimedOut)
+	case <-time.After(time.Second):
+		t.Fatal("probe timeout from config was not applied")
+	}
+
+	_, ok := <-nodes
+	require.False(t, ok)
+}
+
+// Test_Passwall_NewWithConfig_SubscriptionConfig_Unit tests that the
+// subscription config is passed to the updater.
+func Test_Passwall_NewWithConfig_SubscriptionConfig_Unit(t *testing.T) {
+	const settle = 20 * time.Millisecond
+
+	p := NewWithConfig(Config{
+		Subscription: subscription.Config{RestartSettle: settle},
+	}, &fakeCaller{})
+	defer func() { require.NoError(t, p.Close()) }()
+
+	start := time.Now()
+	subs, err := p.RefreshContext(context.Background(), Subscription{id: "sub1"})
+	require.NoError(t, err)
+
+	select {
+	case sub, ok := <-subs:
+		require.True(t, ok)
+		require.Equal(t, StatusOK, sub.Status())
+		require.Nil(t, sub.Error())
+	case <-time.After(time.Second):
+		t.Fatal("restart settle from config was not applied")
+	}
+
+	require.GreaterOrEqual(t, time.Since(start), settle)
+
+	_, ok := <-subs
+	require.False(t, ok)
 }
 
 // Test_Passwall_Close_Unit tests that Close releases the remote caller.
