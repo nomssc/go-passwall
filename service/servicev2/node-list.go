@@ -1,6 +1,9 @@
 package servicev2
 
-import "context"
+import (
+	"context"
+	"fmt"
+)
 
 // NodeList provides access to the Passwall2 "nodes" configuration section.
 type NodeList struct {
@@ -24,12 +27,44 @@ func (n *NodeList) Single(id string) (*Node, error) {
 
 // AllContext returns every node defined in the "nodes" section.
 func (n *NodeList) AllContext(ctx context.Context) ([]*Node, error) {
-	return nil, nil
+	config, err := n.gouci.ShowContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	sections, ok := config.FilterByType("nodes")
+	if !ok {
+		return nil, fmt.Errorf("%s: %w", module, ErrContentsDamaged)
+	}
+
+	nodes := make([]*Node, 0, len(sections))
+	for _, section := range sections {
+		nodes = append(nodes, &Node{
+			gouci: n.gouci,
+			id:    section.ID(),
+		})
+	}
+
+	return nodes, nil
 }
 
 // SingleContext returns the node with the given ID from the "nodes" section.
 func (n *NodeList) SingleContext(ctx context.Context, id string) (*Node, error) {
-	return nil, nil
+	config, err := n.gouci.ShowContext(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+
+	section, ok := config.Section(id)
+	if !ok || section.Type() != "nodes" {
+		return nil, fmt.Errorf("%s: %w", module, ErrContentsDamaged)
+	}
+
+	return &Node{
+		gouci: n.gouci,
+
+		id: section.ID(),
+	}, nil
 }
 
 // Node represents a single entry in the Passwall2 "nodes" configuration
@@ -47,15 +82,27 @@ func (n *Node) ID() string {
 
 // Name returns the handle for the node's "remarks" option.
 func (n *Node) Name() *Value {
-	return &Value{gouci: n.gouci, path: []string{n.id, "remarks"}}
+	return &Value{
+		gouci: n.gouci,
+
+		path: []string{n.id, "remarks"},
+	}
 }
 
 // Protocol returns the handle for the node's "protocol" option.
 func (n *Node) Protocol() *Value {
-	return &Value{gouci: n.gouci, path: []string{n.id, "protocol"}}
+	return &Value{
+		gouci: n.gouci,
+
+		path: []string{n.id, "protocol"},
+	}
 }
 
 // Group returns the handle for the node's "group" option.
 func (n *Node) Group() *Value {
-	return &Value{gouci: n.gouci, path: []string{n.id, "group"}}
+	return &Value{
+		gouci: n.gouci,
+
+		path: []string{n.id, "group"},
+	}
 }

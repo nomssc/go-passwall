@@ -1,6 +1,9 @@
 package servicev2
 
-import "context"
+import (
+	"context"
+	"fmt"
+)
 
 // SubscriptionList provides access to the Passwall2 "subscribe_list"
 // configuration section.
@@ -21,20 +24,54 @@ func (s *SubscriptionList) All() ([]*Subscription, error) {
 
 // Single returns the subscription with the given ID from the "subscribe_list"
 // section.
-func (s *SubscriptionList) Single(id string) ([]*Subscription, error) {
+func (s *SubscriptionList) Single(id string) (*Subscription, error) {
 	return s.SingleContext(context.Background(), id)
 }
 
 // AllContext returns every subscription defined in the "subscribe_list"
 // section.
 func (s *SubscriptionList) AllContext(ctx context.Context) ([]*Subscription, error) {
-	return nil, nil
+	config, err := s.gouci.ShowContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	sections, ok := config.FilterByType("subscribe_list")
+	if !ok {
+		return nil, fmt.Errorf("%s: %w", module, ErrContentsDamaged)
+	}
+
+	subscriptions := make([]*Subscription, 0, len(sections))
+
+	for _, section := range sections {
+		subscriptions = append(subscriptions, &Subscription{
+			gouci: s.gouci,
+
+			id: section.ID(),
+		})
+	}
+
+	return subscriptions, nil
 }
 
 // SingleContext returns the subscription with the given ID from the
 // "subscribe_list" section.
-func (s *SubscriptionList) SingleContext(ctx context.Context, id string) ([]*Subscription, error) {
-	return nil, nil
+func (s *SubscriptionList) SingleContext(ctx context.Context, id string) (*Subscription, error) {
+	config, err := s.gouci.ShowContext(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+
+	section, ok := config.Section(id)
+	if !ok || section.Type() != "subscribe_list" {
+		return nil, fmt.Errorf("%s: %w", module, ErrContentsDamaged)
+	}
+
+	return &Subscription{
+		gouci: s.gouci,
+
+		id: section.ID(),
+	}, nil
 }
 
 // Subscription represents a single entry in the Passwall2 "subscribe_list"
@@ -52,5 +89,9 @@ func (s *Subscription) ID() string {
 
 // Name returns the handle for the subscription's "remark" option.
 func (s *Subscription) Name() *Value {
-	return &Value{gouci: s.gouci, path: []string{s.id, "remark"}}
+	return &Value{
+		gouci: s.gouci,
+
+		path: []string{s.id, "remark"},
+	}
 }

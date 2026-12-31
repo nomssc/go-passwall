@@ -12,5 +12,9 @@ func (u *UCI) Global() *Global {
 
 // Node returns the handle for the "node" option in the "global" section.
 func (g *Global) Node() *Value {
-	return &Value{gouci: g.gouci, path: []string{"@global[0]", "node"}}
+	return &Value{
+		gouci: g.gouci,
+
+		path: []string{"@global[0]", "node"},
+	}
 }
