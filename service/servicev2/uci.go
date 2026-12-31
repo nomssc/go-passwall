@@ -1,0 +1,59 @@
+package servicev2
+
+import (
+	"context"
+
+	gouci "github.com/nomssc/go-openwrt/uci"
+)
+
+// ErrArgumentsMalformed, ErrMemoryRanDry, ErrPermissionsMissed,
+// ErrContentsDamaged, ErrPathNotFound and ErrUtilityNotInstalled are sentinel
+// errors returned by this package.
+var (
+	// ErrArgumentsMalformed is returned when an argument is empty or otherwise
+	// unusable.
+	ErrArgumentsMalformed = gouci.ErrArgumentsMalformed
+	// ErrMemoryRanDry is returned by UCI when the host is out of memory.
+	ErrMemoryRanDry = gouci.ErrMemoryRanDry
+	// ErrPermissionsMissed is returned when a UCI operation is not permitted.
+	ErrPermissionsMissed = gouci.ErrPermissionsMissed
+	// ErrContentsDamaged is returned when UCI configuration cannot be read or
+	// mapped to a Node or NodeList.
+	ErrContentsDamaged = gouci.ErrContentsDamaged
+	// ErrPathNotFound is returned when a UCI section or option does not exist.
+	ErrPathNotFound = gouci.ErrPathNotFound
+	// ErrUtilityNotInstalled is returned when a required utility is missing.
+	ErrUtilityNotInstalled = gouci.ErrUtilityNotInstalled
+)
+
+// Configuerer is the subset of the UCI client used to read and modify
+// Passwall2 configuration.
+type Configuerer interface {
+	// CommitContext persists pending changes below path.
+	CommitContext(ctx context.Context, path ...string) error
+	// RevertContext discards pending changes below path.
+	RevertContext(ctx context.Context, path ...string) error
+	// AddContext creates a new section of type tt and returns its ID.
+	AddContext(ctx context.Context, tt string) (string, error)
+	// DeleteContext removes the section or option at path.
+	DeleteContext(ctx context.Context, path ...string) error
+	// SetContext sets the option at path to value.
+	SetContext(ctx context.Context, value string, path ...string) error
+	// AddListContext appends value to the list option at path.
+	AddListContext(ctx context.Context, value string, path ...string) error
+	// DeleteListContext removes value from the list option at path.
+	DeleteListContext(ctx context.Context, value string, path ...string) error
+	// ShowContext returns the configuration below path.
+	ShowContext(ctx context.Context, path ...string) (gouci.Config, error)
+	// GetContext returns the values of the option at path.
+	GetContext(ctx context.Context, path ...string) ([]string, error)
+}
+
+// UCI provides access to Passwall2 UCI configuration.
+type UCI struct {
+	gouci Configuerer
+}
+
+func (s *Service) UCI() *UCI {
+	return s.uci
+}

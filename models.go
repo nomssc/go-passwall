@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nomssc/go-passwall/tools/service"
+	"github.com/nomssc/go-passwall/service/servicev1"
 )
 
 // StatusOK and StatusFailure report whether measuring a single node succeeded
@@ -29,15 +29,15 @@ type Node struct {
 	delay    time.Duration
 	code     int
 
-	data service.Node
+	data servicev1.Node
 }
 
 var (
 	// PresetNodeClose is the node ID string that disables proxying.
-	PresetNodeClose = service.PresetClose
+	PresetNodeClose = servicev1.PresetClose
 	// PresetNodeDirect is the node ID string that connects directly, without a
 	// proxy.
-	PresetNodeDirect = service.PresetDirect
+	PresetNodeDirect = servicev1.PresetDirect
 )
 
 // ID returns the node's ID.
@@ -85,7 +85,7 @@ func (n Node) Code() int {
 type NodeList struct {
 	nodes []Node
 
-	data service.NodeList
+	data servicev1.NodeList
 }
 
 // All returns a copy of the nodes in the list.
@@ -153,7 +153,7 @@ type Subscription struct {
 	status int
 	error  error
 
-	data service.Subscription
+	data servicev1.Subscription
 }
 
 // ID returns the subscription's ID.
@@ -180,7 +180,7 @@ func (s Subscription) Error() error {
 type SubscriptionList struct {
 	subscriptions []Subscription
 
-	data service.SubscriptionList
+	data servicev1.SubscriptionList
 }
 
 // All returns a copy of the subscriptions in the list.

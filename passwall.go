@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nomssc/go-passwall/tools/service"
+	"github.com/nomssc/go-passwall/service/servicev1"
 	"github.com/nomssc/go-passwall/tools/subscription"
 	"github.com/nomssc/go-passwall/tools/test"
 	"golang.org/x/crypto/ssh"
@@ -32,19 +32,19 @@ const module = "go-passwall"
 var (
 	// ErrArgumentsMalformed is returned when an argument is empty or otherwise
 	// unusable.
-	ErrArgumentsMalformed = service.ErrArgumentsMalformed
+	ErrArgumentsMalformed = servicev1.ErrArgumentsMalformed
 	// ErrMemoryRanDry is returned when the host is out of memory.
-	ErrMemoryRanDry = service.ErrMemoryRanDry
+	ErrMemoryRanDry = servicev1.ErrMemoryRanDry
 	// ErrPermissionsMissed is returned when an operation is not permitted.
-	ErrPermissionsMissed = service.ErrPermissionsMissed
+	ErrPermissionsMissed = servicev1.ErrPermissionsMissed
 	// ErrContentsDamaged is returned when a Passwall2 configuration cannot be
 	// read or parsed.
-	ErrContentsDamaged = service.ErrContentsDamaged
+	ErrContentsDamaged = servicev1.ErrContentsDamaged
 	// ErrPathNotFound is returned when a node, subscription, or option does not
 	// exist.
-	ErrPathNotFound = service.ErrPathNotFound
+	ErrPathNotFound = servicev1.ErrPathNotFound
 	// ErrUtilityNotInstalled is returned when a required utility is missing.
-	ErrUtilityNotInstalled = service.ErrUtilityNotInstalled
+	ErrUtilityNotInstalled = servicev1.ErrUtilityNotInstalled
 )
 
 var (
@@ -55,32 +55,32 @@ var (
 // Operator is the configuration and lifecycle backend used by Passwall.
 type Operator interface {
 	// LeadNode returns the currently selected lead node.
-	LeadNode() (service.Node, error)
+	LeadNode() (servicev1.Node, error)
 	// LeadNodeContext returns the currently selected lead node.
-	LeadNodeContext(ctx context.Context) (service.Node, error)
+	LeadNodeContext(ctx context.Context) (servicev1.Node, error)
 	// ChangeLeadNode selects the node with the given ID as the lead node.
 	ChangeLeadNode(id string) error
 	// ChangeLeadNodeContext selects next as the lead node.
 	ChangeLeadNodeContext(ctx context.Context, id string) (err error)
 	// AllNodes returns every configured node.
-	AllNodes() (service.NodeList, error)
+	AllNodes() (servicev1.NodeList, error)
 	// AllNodesContext returns every configured node.
-	AllNodesContext(ctx context.Context) (service.NodeList, error)
+	AllNodesContext(ctx context.Context) (servicev1.NodeList, error)
 	// AllSubscriptions returns every configured subscription.
-	AllSubscriptions() (service.SubscriptionList, error)
+	AllSubscriptions() (servicev1.SubscriptionList, error)
 	// AllSubscriptionsContext returns every configured subscription.
-	AllSubscriptionsContext(ctx context.Context) (service.SubscriptionList, error)
-	// Start starts the service.
+	AllSubscriptionsContext(ctx context.Context) (servicev1.SubscriptionList, error)
+	// Start starts the servicev1.
 	Start() error
-	// StartContext starts the service.
+	// StartContext starts the servicev1.
 	StartContext(ctx context.Context) error
-	// Stop stops the service.
+	// Stop stops the servicev1.
 	Stop() error
-	// StopContext stops the service.
+	// StopContext stops the servicev1.
 	StopContext(ctx context.Context) error
-	// Restart restarts the service.
+	// Restart restarts the servicev1.
 	Restart() error
-	// RestartContext restarts the service.
+	// RestartContext restarts the servicev1.
 	RestartContext(ctx context.Context) error
 	// Enable enables the service to run on startup.
 	Enable() error
@@ -197,7 +197,7 @@ func NewWithConfig(config Config, remote ...Caller) *Passwall {
 	}
 
 	return &Passwall{
-		service:      service.New(r),
+		service:      servicev1.New(r),
 		test:         test.NewWithConfig(config.Test, r),
 		subscription: subscription.NewWithConfig(config.Subscription, r),
 
@@ -429,7 +429,7 @@ func (p *Passwall) Start() error {
 	return p.StartContext(context.Background())
 }
 
-// StartContext starts the Passwall2 service.
+// StartContext starts the Passwall2 servicev1.
 func (p *Passwall) StartContext(ctx context.Context) error {
 	err := p.service.StartContext(ctx)
 	if err != nil {
@@ -444,7 +444,7 @@ func (p *Passwall) Stop() error {
 	return p.StopContext(context.Background())
 }
 
-// StopContext stops the Passwall2 service.
+// StopContext stops the Passwall2 servicev1.
 func (p *Passwall) StopContext(ctx context.Context) error {
 	err := p.service.StopContext(ctx)
 	if err != nil {
@@ -459,7 +459,7 @@ func (p *Passwall) Restart() error {
 	return p.RestartContext(context.Background())
 }
 
-// RestartContext restarts the Passwall2 service.
+// RestartContext restarts the Passwall2 servicev1.
 func (p *Passwall) RestartContext(ctx context.Context) error {
 	err := p.service.RestartContext(ctx)
 	if err != nil {

@@ -5,7 +5,7 @@
 
 // Package service manages Passwall2 on an OpenWrt host. It reads and writes
 // UCI configuration and controls the service through init.d.
-package service
+package servicev1
 
 import (
 	"context"
@@ -20,7 +20,7 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-const module = "passwall-service"
+const module = "passwall-service.v1"
 
 // ErrArgumentsMalformed, ErrMemoryRanDry, ErrPermissionsMissed,
 // ErrContentsDamaged, ErrPathNotFound and ErrUtilityNotInstalled are sentinel

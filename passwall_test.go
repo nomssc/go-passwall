@@ -6,18 +6,18 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nomssc/go-passwall/tools/service"
+	"github.com/nomssc/go-passwall/service/servicev1"
 	"github.com/nomssc/go-passwall/tools/subscription"
 	"github.com/nomssc/go-passwall/tools/test"
 	"github.com/stretchr/testify/require"
 )
 
 type fakeOperator struct {
-	leadNode    service.Node
+	leadNode    servicev1.Node
 	leadErr     error
-	allNodes    service.NodeList
+	allNodes    servicev1.NodeList
 	allNodesErr error
-	allSubs     service.SubscriptionList
+	allSubs     servicev1.SubscriptionList
 	allSubsErr  error
 	startErr    error
 	stopErr     error
@@ -27,10 +27,10 @@ type fakeOperator struct {
 	changeErr   error
 }
 
-func (f *fakeOperator) LeadNode() (service.Node, error) {
+func (f *fakeOperator) LeadNode() (servicev1.Node, error) {
 	return f.LeadNodeContext(context.Background())
 }
-func (f *fakeOperator) LeadNodeContext(ctx context.Context) (service.Node, error) {
+func (f *fakeOperator) LeadNodeContext(ctx context.Context) (servicev1.Node, error) {
 	return f.leadNode, f.leadErr
 }
 
@@ -41,17 +41,17 @@ func (f *fakeOperator) ChangeLeadNodeContext(ctx context.Context, id string) err
 	return f.changeErr
 }
 
-func (f *fakeOperator) AllNodes() (service.NodeList, error) {
+func (f *fakeOperator) AllNodes() (servicev1.NodeList, error) {
 	return f.AllNodesContext(context.Background())
 }
-func (f *fakeOperator) AllNodesContext(ctx context.Context) (service.NodeList, error) {
+func (f *fakeOperator) AllNodesContext(ctx context.Context) (servicev1.NodeList, error) {
 	return f.allNodes, f.allNodesErr
 }
 
-func (f *fakeOperator) AllSubscriptions() (service.SubscriptionList, error) {
+func (f *fakeOperator) AllSubscriptions() (servicev1.SubscriptionList, error) {
 	return f.AllSubscriptionsContext(context.Background())
 }
-func (f *fakeOperator) AllSubscriptionsContext(ctx context.Context) (service.SubscriptionList, error) {
+func (f *fakeOperator) AllSubscriptionsContext(ctx context.Context) (servicev1.SubscriptionList, error) {
 	return f.allSubs, f.allSubsErr
 }
 
@@ -198,10 +198,10 @@ func Test_Passwall_Close_RemoteError_Unit(t *testing.T) {
 }
 
 // Test_Passwall_LeadNodeContext_Unit tests LeadNodeContext returns the lead
-// node from the service.
+// node from the servicev1.
 func Test_Passwall_LeadNodeContext_Unit(t *testing.T) {
 	p := &Passwall{
-		service:      &fakeOperator{leadNode: service.Node{}},
+		service:      &fakeOperator{leadNode: servicev1.Node{}},
 		test:         &fakeMeasurer{},
 		subscription: &fakeUpdater{},
 		remote:       &fakeCaller{},
@@ -214,7 +214,7 @@ func Test_Passwall_LeadNodeContext_Unit(t *testing.T) {
 }
 
 // Test_Passwall_ChangeLeadNodeContext_Unit tests ChangeLeadNodeContext
-// delegates to the service.
+// delegates to the servicev1.
 func Test_Passwall_ChangeLeadNodeContext_Unit(t *testing.T) {
 	p := &Passwall{
 		service:      &fakeOperator{},
@@ -244,11 +244,11 @@ func Test_Passwall_ChangeLeadNodeContext_BlankID_Unit(t *testing.T) {
 }
 
 // Test_Passwall_AllNodesContext_Unit tests AllNodesContext delegates to the
-// service.
+// servicev1.
 func Test_Passwall_AllNodesContext_Unit(t *testing.T) {
 	p := &Passwall{
 		service: &fakeOperator{
-			allNodes: service.NodeList{},
+			allNodes: servicev1.NodeList{},
 		},
 		test:         &fakeMeasurer{},
 		subscription: &fakeUpdater{},
@@ -262,11 +262,11 @@ func Test_Passwall_AllNodesContext_Unit(t *testing.T) {
 }
 
 // Test_Passwall_AllSubscriptionsContext_Unit tests AllSubscriptionsContext
-// delegates to the service.
+// delegates to the servicev1.
 func Test_Passwall_AllSubscriptionsContext_Unit(t *testing.T) {
 	p := &Passwall{
 		service: &fakeOperator{
-			allSubs: service.SubscriptionList{},
+			allSubs: servicev1.SubscriptionList{},
 		},
 		test:         &fakeMeasurer{},
 		subscription: &fakeUpdater{},
@@ -372,7 +372,7 @@ func Test_Passwall_ToggleRunOnStartupContext_Disabled_Unit(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// Test_Passwall_StartContext_Unit tests StartContext delegates to the service.
+// Test_Passwall_StartContext_Unit tests StartContext delegates to the servicev1.
 func Test_Passwall_StartContext_Unit(t *testing.T) {
 	p := &Passwall{
 		service:      &fakeOperator{},
@@ -386,7 +386,7 @@ func Test_Passwall_StartContext_Unit(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// Test_Passwall_StopContext_Unit tests StopContext delegates to the service.
+// Test_Passwall_StopContext_Unit tests StopContext delegates to the servicev1.
 func Test_Passwall_StopContext_Unit(t *testing.T) {
 	p := &Passwall{
 		service:      &fakeOperator{},
@@ -401,7 +401,7 @@ func Test_Passwall_StopContext_Unit(t *testing.T) {
 }
 
 // Test_Passwall_RestartContext_Unit tests RestartContext delegates to the
-// service.
+// servicev1.
 func Test_Passwall_RestartContext_Unit(t *testing.T) {
 	p := &Passwall{
 		service:      &fakeOperator{},
@@ -418,7 +418,7 @@ func Test_Passwall_RestartContext_Unit(t *testing.T) {
 // Test_Passwall_LeadNode_Unit tests LeadNode delegates to LeadNodeContext.
 func Test_Passwall_LeadNode_Unit(t *testing.T) {
 	p := &Passwall{
-		service:      &fakeOperator{leadNode: service.Node{}},
+		service:      &fakeOperator{leadNode: servicev1.Node{}},
 		test:         &fakeMeasurer{},
 		subscription: &fakeUpdater{},
 		remote:       &fakeCaller{},
@@ -464,7 +464,7 @@ func Test_Passwall_ChangeLeadNode_BlankID_Unit(t *testing.T) {
 func Test_Passwall_AllNodes_Unit(t *testing.T) {
 	p := &Passwall{
 		service: &fakeOperator{
-			allNodes: service.NodeList{},
+			allNodes: servicev1.NodeList{},
 		},
 		test:         &fakeMeasurer{},
 		subscription: &fakeUpdater{},
@@ -482,7 +482,7 @@ func Test_Passwall_AllNodes_Unit(t *testing.T) {
 func Test_Passwall_AllSubscriptions_Unit(t *testing.T) {
 	p := &Passwall{
 		service: &fakeOperator{
-			allSubs: service.SubscriptionList{},
+			allSubs: servicev1.SubscriptionList{},
 		},
 		test:         &fakeMeasurer{},
 		subscription: &fakeUpdater{},

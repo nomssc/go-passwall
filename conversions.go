@@ -1,12 +1,12 @@
 package gopasswall
 
 import (
-	"github.com/nomssc/go-passwall/tools/service"
+	"github.com/nomssc/go-passwall/service/servicev1"
 	"github.com/nomssc/go-passwall/tools/subscription"
 	"github.com/nomssc/go-passwall/tools/test"
 )
 
-func toNodeList(nodes service.NodeList) NodeList {
+func toNodeList(nodes servicev1.NodeList) NodeList {
 	list := NodeList{
 		nodes: make([]Node, 0, nodes.Count()),
 
@@ -20,7 +20,7 @@ func toNodeList(nodes service.NodeList) NodeList {
 	return list
 }
 
-func toNode(node service.Node) Node {
+func toNode(node servicev1.Node) Node {
 	return Node{
 		id:       node.ID(),
 		name:     node.Name(),
@@ -31,7 +31,7 @@ func toNode(node service.Node) Node {
 	}
 }
 
-func toSubscriptionList(subscriptions service.SubscriptionList) SubscriptionList {
+func toSubscriptionList(subscriptions servicev1.SubscriptionList) SubscriptionList {
 	list := SubscriptionList{
 		subscriptions: make([]Subscription, 0, subscriptions.Count()),
 

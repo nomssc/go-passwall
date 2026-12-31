@@ -188,10 +188,10 @@ Easy right? There's many more!
 
 Tools created to make this project possible are made public. You can use these separately if you don't need the whole package. Let's dive deeper.
 
-Package [`service`](https://pkg.go.dev/github.com/nomssc/go-passwall/tools/service) manages Passwall2 on an OpenWrt host. It reads and writes UCI configuration and controls the service through init.d.
+Package [`servicev1`](https://pkg.go.dev/github.com/nomssc/go-passwall/service/servicev1) manages Passwall2 on an OpenWrt host. It reads and writes UCI configuration and controls the service through init.d.
 
 ```sh
-go get github.com/nomssc/go-passwall/tools/service
+go get github.com/nomssc/go-passwall/service/servicev1
 ```
 
 Package [`subscription`](https://pkg.go.dev/github.com/nomssc/go-passwall/tools/subscription) refreshes Passwall2 subscriptions by running the `subscribe.lua` script on the target host.
