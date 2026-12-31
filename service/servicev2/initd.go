@@ -53,25 +53,25 @@ func (i *InitD) Disable() error {
 
 // StartContext starts the Passwall2 service.
 func (i *InitD) StartContext(ctx context.Context) error {
-	return nil
+	return i.goinitd.StartContext(ctx)
 }
 
 // StopContext stops the Passwall2 service.
 func (i *InitD) StopContext(ctx context.Context) error {
-	return nil
+	return i.goinitd.StopContext(ctx)
 }
 
 // RestartContext restarts the Passwall2 service.
 func (i *InitD) RestartContext(ctx context.Context) error {
-	return nil
+	return i.goinitd.RestartContext(ctx)
 }
 
 // EnableContext enables the Passwall2 service to run on startup.
 func (i *InitD) EnableContext(ctx context.Context) error {
-	return nil
+	return i.goinitd.EnableContext(ctx)
 }
 
 // DisableContext prevents the Passwall2 service from running on startup.
 func (i *InitD) DisableContext(ctx context.Context) error {
-	return nil
+	return i.goinitd.DisableContext(ctx)
 }
