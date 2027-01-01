@@ -7,14 +7,14 @@ import (
 	passwallapp "github.com/nomssc/go-passwall/tools/app"
 )
 
-// Updater refreshes subscriptions.
+// Updater updates subscriptions.
 type Updater interface {
-	// RefreshContext refreshes the subscription with the given ID.
+	// UpdateContext updates the subscription with the given ID.
 	UpdateContext(ctx context.Context, id string) error
 }
 
 // SubscriptionList provides access to the Passwall2 "subscribe_list"
-// configuration section and produces subscriptions extended with refresh
+// configuration section and produces subscriptions extended with update
 // capability.
 type SubscriptionList struct {
 	list *passwallapp.SubscriptionList
@@ -71,7 +71,7 @@ func (s *SubscriptionList) SingleContext(ctx context.Context, id string) (*Subsc
 	}, nil
 }
 
-// Subscription is a Passwall2 subscription extended with refresh capability.
+// Subscription is a Passwall2 subscription extended with update capability.
 type Subscription struct {
 	id           string
 	subscription *passwallapp.Subscription
@@ -98,7 +98,7 @@ func (s *Subscription) Update() error {
 	return s.UpdateContext(context.Background())
 }
 
-// RefreshContext refreshes the subscription.
+// UpdateContext updates the subscription.
 func (s *Subscription) UpdateContext(ctx context.Context) error {
 	if s.update == nil {
 		return fmt.Errorf("%s: updater is not configured", module)

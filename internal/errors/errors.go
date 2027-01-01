@@ -11,10 +11,10 @@ var (
 	// ErrArgumentsMalformed is returned when an argument is empty or otherwise
 	// unusable.
 	ErrArgumentsMalformed = errors.New("arguments are malformed")
-	// ErrContentsDamaged is returned when UCI configuration cannot be read or
-	// mapped to a Node or NodeList.
+	// ErrContentsDamaged is returned when configuration or command output cannot
+	// be read or parsed.
 	ErrContentsDamaged = errors.New("contents are damaged")
-	// ErrUtilityNotInstalled is returned when the test script or its runtime is
-	// missing on the host.
+	// ErrUtilityNotInstalled is returned when a required utility is missing on
+	// the host.
 	ErrUtilityNotInstalled = openwrtrpc.ErrUtilityNotInstalled
 )

@@ -1,7 +1,7 @@
-//              __                  _
-//   ___ __ __ / /   ___ ____ ____ (_)__ _  __ __
-//  (_-</ // // _ \ (_-</ __// __// // _ \/ // // _ \
-// /___/\_,_//_.__//___/\__//_/  /_// .__/\_,_//_//_/
+//   __  _____  ___  ___ __________
+//  / / / / _ \/ _ \/ _ /_  __/ __/
+// / /_/ / ___/ // / __ |/ / / _/
+// \____/_/  /____/_/ |_/_/ /___/
 
 // Package update refreshes Passwall2 subscriptions by running the
 // subscribe.lua script on the target host.
@@ -115,12 +115,12 @@ func (s *Subscription) Close() error {
 	return s.call.Close()
 }
 
-// Update is a no Context variation of [Subscription.RefreshContext].
+// Update is a no Context variation of [Subscription.UpdateContext].
 func (s *Subscription) Update(id string) error {
 	return s.UpdateContext(context.Background(), id)
 }
 
-// RefreshContext updates the subscription with the given ID. It returns nil
+// UpdateContext updates the subscription with the given ID. It returns nil
 // after [Config.RestartSettle] elapses on success.
 func (s *Subscription) UpdateContext(ctx context.Context, id string) error {
 	const (

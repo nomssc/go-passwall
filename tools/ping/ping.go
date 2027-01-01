@@ -1,7 +1,7 @@
-//   ___  __  _
-//  / _ \/ / (_)___  ___
-// / ___/ _ \/ / _ \/ _ \
-///_/  /_//_/_/_//_/ //_/
+//    ___  _____  _______
+//   / _ \/  _/ |/ / ___/
+//  / ___// //    / (_ /
+// /_/  /___/_/|_/\___/
 
 // Package ping measures node latency and reachability by running Passwall2's
 // url_test_node strategy script on the target host.

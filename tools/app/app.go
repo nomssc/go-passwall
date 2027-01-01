@@ -1,7 +1,7 @@
-//                        _
-//   ___ ___  ____ _  __ (_)____ ___
-//  (_-</ -_)/ __/| |/ // // __// -_)
-// /___/\__//_/   |___//_/ \__/ \__/
+//    ___   ___  ___
+//   / _ | / _ \/ _ \
+//  / __ |/ ___/ ___/
+// /_/ |_/_/  /_/
 
 // Package app manages Passwall2 on an OpenWrt host. It reads and writes
 // UCI configuration and controls the service through init.d.
