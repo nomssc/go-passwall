@@ -62,6 +62,38 @@ func (m *fakeCaller) Close() error {
 
 const defaultOut = "200:5"
 
+func Test_Node_New_Unit(t *testing.T) {
+	inv := &fakeCaller{}
+	n := New(inv)
+
+	require.NotNil(t, n)
+	require.Equal(t, Config{}, n.config)
+	require.Equal(t, Caller(inv), n.call)
+
+	require.NoError(t, n.Close())
+	require.True(t, inv.closed)
+
+	def := New()
+	require.NotNil(t, def)
+	require.NoError(t, def.Close())
+}
+
+func Test_Node_NewWithConfig_NilCaller_Unit(t *testing.T) {
+	n := NewWithConfig(Config{ProbeTimeout: time.Second})
+
+	require.NotNil(t, n)
+	require.Equal(t, time.Second, n.config.ProbeTimeout)
+	require.NotNil(t, n.call)
+	require.NoError(t, n.Close())
+}
+
+func Test_NewSSH_InvalidConfig_Unit(t *testing.T) {
+	ssh, err := NewSSH(SSHConfig{Timeout: time.Millisecond})
+
+	require.Error(t, err)
+	require.Nil(t, ssh)
+}
+
 func Test_Node_Close_Unit(t *testing.T) {
 	conn := &fakeCaller{}
 	n := &Node{call: conn}
@@ -102,6 +134,29 @@ func Test_Node_Ping_Single_Unit(t *testing.T) {
 	require.Len(t, inv.queries, 1)
 	require.Equal(t, "/usr/share/passwall2/test.sh", inv.queries[0].command)
 	require.Equal(t, []string{"url_test_node", "node1"}, inv.queries[0].args)
+}
+
+func Test_Node_Ping_SuccessCodes_Unit(t *testing.T) {
+	tests := []struct {
+		name string
+		out  string
+		want time.Duration
+	}{
+		{name: "200", out: "200:1.5", want: 1500 * time.Millisecond},
+		{name: "204", out: "204:0", want: 0},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			inv := &fakeCaller{out: tt.out}
+			n := &Node{call: inv}
+
+			delay, err := n.Ping("node1")
+
+			require.NoError(t, err)
+			require.Equal(t, tt.want, delay)
+		})
+	}
 }
 
 func Test_Node_PingContext_QueryError_Unit(t *testing.T) {
@@ -179,7 +234,9 @@ func Test_Config_Defaults_Unit(t *testing.T) {
 
 	require.Equal(t, probeTimeout, zero.probeTimeout())
 
-	custom := Config{ProbeTimeout: time.Second}
+	negative := Config{ProbeTimeout: -time.Second}
+	require.Equal(t, probeTimeout, negative.probeTimeout())
 
+	custom := Config{ProbeTimeout: time.Second}
 	require.Equal(t, time.Second, custom.probeTimeout())
 }
