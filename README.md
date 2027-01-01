@@ -66,68 +66,101 @@ func main() {
 	p := gopasswall.New()
 	defer p.Close()
 
-	// Or use remote connection via SSH instead!
+	// Or use a remote connection via SSH instead!
 	// r, err := gopasswall.NewSSH(gopasswall.SSHConfig{...})
 	// if err != nil {
 	// 	log.Fatal(err)
 	// }
 	//
 	// p := gopasswall.New(r)
-	// defer pw.Close()
+	// defer p.Close()
 }
 ```
 
 Let's look at other useful examples as well!
 
 <details>
-	<summary>Retrieving all Nodes</summary>
+	<summary>Retrieving all nodes</summary>
 
 ```go
 ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 defer cancel()
 
-nodes, err := p.AllNodesContext(ctx)
+nodes, err := p.UCI().NodeList().AllContext(ctx)
 if err != nil {
 	log.Fatal(err)
 }
 
-for _, node := range nodes.All() {
-	fmt.Printf("%s (%s) group=%s\n", node.ID(), node.Name(), node.Group())
+for _, node := range nodes {
+	name, err := node.Name().GetContext(ctx)
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	group, err := node.Group().GetContext(ctx)
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	fmt.Printf("%s (%s) group=%s\n", node.ID(), name, group)
 }
 ```
   
 </details>
 
 <details>
-	<summary>Retrieving the Lead Node</summary>
+	<summary>Retrieving the lead node</summary>
 
 ```go
 ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 defer cancel()
 
-lead, err := p.LeadNodeContext(ctx)
+id, err := p.UCI().Global().Node().GetContext(ctx)
 if err != nil {
 	log.Fatal(err)
 }
 
-if lead.ID() == "" {
+switch id {
+case "_direct":
 	fmt.Println("Direct connection is active")
-} else {
-	fmt.Printf("Lead node: %s (%s)\n", lead.ID(), lead.Name())
+case "_close", "":
+	fmt.Println("No active node")
+default:
+	node, err := p.UCI().NodeList().SingleContext(ctx, id)
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	name, err := node.Name().GetContext(ctx)
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	fmt.Printf("Lead node: %s (%s)\n", node.ID(), name)
 }
 ```
   
 </details>
 
 <details>
-	<summary>Changing the Lead Node</summary>
+	<summary>Changing the lead node</summary>
 
 ```go
 ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 defer cancel()
 
-// Pick a node by ID (e.g. from AllNodes) or use a preset.
-err := p.ChangeLeadNodeContext(ctx, gopasswall.PresetNodeDirect)
+// Set the lead node to a node ID or a preset such as "_direct" or "_close".
+err := p.UCI().Global().Node().SetContext(ctx, "_direct")
+if err != nil {
+	log.Fatal(err)
+}
+
+err = p.UCI().CommitContext(ctx, "@global[0]", "node")
+if err != nil {
+	log.Fatal(err)
+}
+
+err = p.InitD().RestartContext(ctx)
 if err != nil {
 	log.Fatal(err)
 }
@@ -137,42 +170,63 @@ if err != nil {
 
 
 <details>
-	<summary>Testing Latency</summary>
+	<summary>Testing delay</summary>
 
 ```go
 ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 defer cancel()
 
-nodes, err := p.AllNodesContext(ctx)
+nodes, err := p.UCI().NodeList().AllContext(ctx)
 if err != nil {
 	log.Fatal(err)
 }
 
-results, err := p.PingContext(ctx, nodes.All()...)
-if err != nil {
-	log.Fatal(err)
-}
-
-for node := range results {
-	if node.Error() != nil {
-		fmt.Printf("%s: failed: %v\n", node.ID(), node.Error())
+for _, node := range nodes {
+	delay, err := node.PingContext(ctx)
+	if err != nil {
+		fmt.Printf("%s: failed: %v\n", node.ID(), err)
 		continue
 	}
 
-	fmt.Printf("%s: HTTP %d in %v\n", node.ID(), node.Code(), node.Delay())
+	fmt.Printf("%s: %v\n", node.ID(), delay)
 }
 ```
   
 </details>
 
 <details>
-	<summary>Restarting the Service</summary>
+	<summary>Updating subscriptions</summary>
+
+```go
+ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+defer cancel()
+
+subscriptions, err := p.UCI().SubscriptionList().AllContext(ctx)
+if err != nil {
+	log.Fatal(err)
+}
+
+for _, subscription := range subscriptions {
+	err := subscription.UpdateContext(ctx)
+	if err != nil {
+		fmt.Printf("%s: failed: %v\n", subscription.ID(), err)
+		continue
+	}
+
+	fmt.Printf("%s: updated\n", subscription.ID())
+}
+```
+  
+</details>
+
+<details>
+	<summary>Restarting the service</summary>
 
 ```go
 ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 defer cancel()
 
-err := p.RestartContext(ctx)
+err := p.InitD().RestartContext(ctx)
 if err != nil {
 	log.Fatal(err)
 }
@@ -188,22 +242,22 @@ Easy right? There's many more!
 
 Tools created to make this project possible are made public. You can use these separately if you don't need the whole package. Let's dive deeper.
 
-Package [`service`](https://pkg.go.dev/github.com/nomssc/go-passwall/tools/service) manages Passwall2 on an OpenWrt host. It reads and writes UCI configuration and controls the service through init.d.
+Package [`app`](https://pkg.go.dev/github.com/nomssc/go-passwall/tools/app) manages Passwall2 on an OpenWrt host. It reads and writes UCI configuration and controls the service through init.d.
 
 ```sh
-go get github.com/nomssc/go-passwall/tools/service
+go get github.com/nomssc/go-passwall/tools/app
 ```
 
-Package [`subscription`](https://pkg.go.dev/github.com/nomssc/go-passwall/tools/subscription) refreshes Passwall2 subscriptions by running the `subscribe.lua` script on the target host.
+Package [`ping`](https://pkg.go.dev/github.com/nomssc/go-passwall/tools/ping) measures node latency and reachability by running Passwall2's `url_test_node` strategy script on the target host.
 
 ```sh
-go get github.com/nomssc/go-passwall/tools/subscription
+go get github.com/nomssc/go-passwall/tools/ping
 ```
 
-Package [`test`](https://pkg.go.dev/github.com/nomssc/go-passwall/tools/test) measures node latency and reachability by running Passwall2's `url_test_node` strategy script on the target host.
+Package [`update`](https://pkg.go.dev/github.com/nomssc/go-passwall/tools/update) refreshes Passwall2 subscriptions by running the `subscribe.lua` script on the target host.
 
 ```sh
-go get github.com/nomssc/go-passwall/tools/test
+go get github.com/nomssc/go-passwall/tools/update
 ```
 
 &nbsp;
