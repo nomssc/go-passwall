@@ -12,32 +12,41 @@ import (
 	"context"
 
 	openwrtrpc "github.com/nomssc/go-openwrt/tools/rpc"
+	openwrterrors "github.com/nomssc/go-passwall/internal/errors"
 	passwallapp "github.com/nomssc/go-passwall/tools/app"
-	passwallsubscription "github.com/nomssc/go-passwall/tools/subscription"
-	passwalltest "github.com/nomssc/go-passwall/tools/test"
+	passwallping "github.com/nomssc/go-passwall/tools/ping"
+	passwallupdate "github.com/nomssc/go-passwall/tools/update"
 )
 
 const module = "go-passwall"
 
 // ErrArgumentsMalformed, ErrMemoryRanDry, ErrPermissionsMissed,
-// ErrContentsDamaged, ErrPathNotFound, ErrUtilityNotInstalled and ErrTimedOut
-// are sentinel errors returned by this package.
+// ErrContentsDamaged, ErrPathNotFound, ErrUtilityNotInstalled and
+// ErrNodeTimedOut are sentinel errors returned by this package.
 var (
-	// ErrArgumentsMalformed is returned when an argument is empty or otherwise
-	// unusable.
-	ErrArgumentsMalformed = passwallapp.ErrArgumentsMalformed
 	// ErrMemoryRanDry is returned when the host is out of memory.
 	ErrMemoryRanDry = passwallapp.ErrMemoryRanDry
 	// ErrPermissionsMissed is returned when an operation is not permitted.
 	ErrPermissionsMissed = passwallapp.ErrPermissionsMissed
-	// ErrContentsDamaged is returned when a Passwall2 configuration cannot be
-	// read or parsed.
-	ErrContentsDamaged = passwallapp.ErrContentsDamaged
 	// ErrPathNotFound is returned when a node, subscription, or option does not
 	// exist.
 	ErrPathNotFound = passwallapp.ErrPathNotFound
+)
+
+var (
+	// ErrNodeTimedOut is returned when a node fails to answer in time.
+	ErrNodeTimedOut = passwallping.ErrNodeTimedOut
+)
+
+var (
+	// ErrArgumentsMalformed is returned when an argument is empty or otherwise
+	// unusable.
+	ErrArgumentsMalformed = openwrterrors.ErrArgumentsMalformed
 	// ErrUtilityNotInstalled is returned when a required utility is missing.
-	ErrUtilityNotInstalled = passwallapp.ErrUtilityNotInstalled
+	ErrUtilityNotInstalled = openwrterrors.ErrUtilityNotInstalled
+	// ErrContentsDamaged is returned when a Passwall2 configuration or node probe
+	// output cannot be read or parsed.
+	ErrContentsDamaged = openwrterrors.ErrContentsDamaged
 )
 
 // Caller runs an external command and returns its trimmed standard output.
@@ -89,8 +98,8 @@ func New(call ...Caller) *Passwall {
 	return &Passwall{
 		uci: &UCI{
 			config:      app.UCI(),
-			measurement: passwalltest.New(c),
-			update:      passwallsubscription.New(c),
+			measurement: passwallping.New(c),
+			update:      passwallupdate.New(c),
 		},
 		initd: &InitD{
 			control: app.InitD(),

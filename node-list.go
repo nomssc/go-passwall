@@ -2,16 +2,16 @@ package gopasswall
 
 import (
 	"context"
+	"fmt"
+	"time"
 
 	passwallapp "github.com/nomssc/go-passwall/tools/app"
-	passwalltest "github.com/nomssc/go-passwall/tools/test"
 )
 
 // Measurer measures node reachability.
 type Measurer interface {
-	// PingURLContext measures the nodes with the given IDs and streams their
-	// states.
-	PingURLContext(ctx context.Context, proxy ...string) (<-chan passwalltest.State, error)
+	// PingContext measures the node with the given ID and returns its latency.
+	PingContext(ctx context.Context, id string) (time.Duration, error)
 }
 
 // NodeList provides access to the Passwall2 "nodes" configuration section and
@@ -106,16 +106,20 @@ func (n *Node) Group() *Value {
 	return &Value{value: n.node.Group()}
 }
 
-// State is the outcome of measuring a single node.
-type State = passwalltest.State
-
 // Ping is a no Context variation of [Node.PingContext].
-func (n *Node) Ping() (State, error) {
+func (n *Node) Ping() (time.Duration, error) {
 	return n.PingContext(context.Background())
 }
 
-// PingContext measures the node and returns its state. Measurement failures are
-// reported through the returned State.
-func (n *Node) PingContext(ctx context.Context) (State, error) {
-	return State{}, nil
+// PingContext measures the node and returns its latency.
+func (n *Node) PingContext(ctx context.Context) (time.Duration, error) {
+	if n.measurement == nil {
+		return 0, fmt.Errorf("%s: measurer is not configured", module)
+	}
+
+	if n.id == "" {
+		return 0, fmt.Errorf("%s: %w", module, ErrArgumentsMalformed)
+	}
+
+	return n.measurement.PingContext(ctx, n.id)
 }

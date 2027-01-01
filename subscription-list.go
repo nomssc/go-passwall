@@ -2,16 +2,15 @@ package gopasswall
 
 import (
 	"context"
+	"fmt"
 
 	passwallapp "github.com/nomssc/go-passwall/tools/app"
-	passwallsubscription "github.com/nomssc/go-passwall/tools/subscription"
 )
 
 // Updater refreshes subscriptions.
 type Updater interface {
-	// RefreshContext refreshes the subscriptions with the given IDs and
-	// streams their results.
-	RefreshContext(ctx context.Context, id ...string) (<-chan passwallsubscription.Result, error)
+	// RefreshContext refreshes the subscription with the given ID.
+	UpdateContext(ctx context.Context, id string) error
 }
 
 // SubscriptionList provides access to the Passwall2 "subscribe_list"
@@ -94,16 +93,20 @@ func (s *Subscription) Name() *Value {
 	return &Value{value: s.subscription.Name()}
 }
 
-// Result is the outcome of refreshing a single subscription.
-type Result = passwallsubscription.Result
-
-// Refresh is a no Context variation of [Subscription.RefreshContext].
-func (s *Subscription) Refresh() (Result, error) {
-	return s.RefreshContext(context.Background())
+// Update is a no Context variation of [Subscription.UpdateContext].
+func (s *Subscription) Update() error {
+	return s.UpdateContext(context.Background())
 }
 
-// RefreshContext refreshes the subscription and returns its result. Refresh
-// failures are reported through the returned Result.
-func (s *Subscription) RefreshContext(ctx context.Context) (Result, error) {
-	return Result{}, nil
+// RefreshContext refreshes the subscription.
+func (s *Subscription) UpdateContext(ctx context.Context) error {
+	if s.update == nil {
+		return fmt.Errorf("%s: updater is not configured", module)
+	}
+
+	if s.id == "" {
+		return fmt.Errorf("%s: %w", module, ErrArgumentsMalformed)
+	}
+
+	return s.update.UpdateContext(ctx, s.id)
 }
