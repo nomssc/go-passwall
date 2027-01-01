@@ -58,10 +58,3 @@ func (f *fakeCaller) lastCall() callerCall {
 
 	return f.calls[len(f.calls)-1]
 }
-
-func (f *fakeCaller) callCount() int {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-
-	return len(f.calls)
-}
