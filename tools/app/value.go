@@ -1,4 +1,4 @@
-package servicev2
+package app
 
 import (
 	"context"
@@ -7,9 +7,9 @@ import (
 
 // Value represents a single option in a Passwall2 UCI section.
 type Value struct {
-	gouci Configuerer
-
 	path []string
+
+	config Configuerer
 }
 
 // Get returns the value of the option.
@@ -29,7 +29,7 @@ func (v *Value) Delete() error {
 
 // GetContext returns the value of the option.
 func (v *Value) GetContext(ctx context.Context) (string, error) {
-	values, err := v.gouci.GetContext(ctx, v.path...)
+	values, err := v.config.GetContext(ctx, v.path...)
 	if err != nil {
 		return "", err
 	}
@@ -39,10 +39,10 @@ func (v *Value) GetContext(ctx context.Context) (string, error) {
 
 // SetContext sets the option value.
 func (v *Value) SetContext(ctx context.Context, value string) error {
-	return v.gouci.SetContext(ctx, value, v.path...)
+	return v.config.SetContext(ctx, value, v.path...)
 }
 
 // DeleteContext removes the option.
 func (v *Value) DeleteContext(ctx context.Context) error {
-	return v.gouci.DeleteContext(ctx, v.path...)
+	return v.config.DeleteContext(ctx, v.path...)
 }

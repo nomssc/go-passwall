@@ -1,4 +1,4 @@
-package servicev2
+package app
 
 import (
 	"context"
@@ -8,13 +8,13 @@ import (
 // SubscriptionList provides access to the Passwall2 "subscribe_list"
 // configuration section.
 type SubscriptionList struct {
-	gouci Configuerer
+	config Configuerer
 }
 
 // SubscriptionList returns a handle for the Passwall2 "subscribe_list"
 // configuration section.
 func (u *UCI) SubscriptionList() *SubscriptionList {
-	return &SubscriptionList{gouci: u.gouci}
+	return &SubscriptionList{config: u.config}
 }
 
 // All returns every subscription defined in the "subscribe_list" section.
@@ -31,7 +31,7 @@ func (s *SubscriptionList) Single(id string) (*Subscription, error) {
 // AllContext returns every subscription defined in the "subscribe_list"
 // section.
 func (s *SubscriptionList) AllContext(ctx context.Context) ([]*Subscription, error) {
-	config, err := s.gouci.ShowContext(ctx)
+	config, err := s.config.ShowContext(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -45,7 +45,7 @@ func (s *SubscriptionList) AllContext(ctx context.Context) ([]*Subscription, err
 
 	for _, section := range sections {
 		subscriptions = append(subscriptions, &Subscription{
-			gouci: s.gouci,
+			gouci: s.config,
 
 			id: section.ID(),
 		})
@@ -57,7 +57,7 @@ func (s *SubscriptionList) AllContext(ctx context.Context) ([]*Subscription, err
 // SingleContext returns the subscription with the given ID from the
 // "subscribe_list" section.
 func (s *SubscriptionList) SingleContext(ctx context.Context, id string) (*Subscription, error) {
-	config, err := s.gouci.ShowContext(ctx, id)
+	config, err := s.config.ShowContext(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -68,7 +68,7 @@ func (s *SubscriptionList) SingleContext(ctx context.Context, id string) (*Subsc
 	}
 
 	return &Subscription{
-		gouci: s.gouci,
+		gouci: s.config,
 
 		id: section.ID(),
 	}, nil
@@ -90,7 +90,7 @@ func (s *Subscription) ID() string {
 // Name returns the handle for the subscription's "remark" option.
 func (s *Subscription) Name() *Value {
 	return &Value{
-		gouci: s.gouci,
+		config: s.gouci,
 
 		path: []string{s.id, "remark"},
 	}

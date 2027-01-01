@@ -1,4 +1,4 @@
-package servicev2
+package app
 
 import "context"
 
@@ -19,7 +19,7 @@ type Controller interface {
 
 // InitD provides lifecycle control for the Passwall2 service.
 type InitD struct {
-	goinitd Controller
+	control Controller
 }
 
 func (s *Service) InitD() *InitD {
@@ -53,25 +53,25 @@ func (i *InitD) Disable() error {
 
 // StartContext starts the Passwall2 service.
 func (i *InitD) StartContext(ctx context.Context) error {
-	return i.goinitd.StartContext(ctx)
+	return i.control.StartContext(ctx)
 }
 
 // StopContext stops the Passwall2 service.
 func (i *InitD) StopContext(ctx context.Context) error {
-	return i.goinitd.StopContext(ctx)
+	return i.control.StopContext(ctx)
 }
 
 // RestartContext restarts the Passwall2 service.
 func (i *InitD) RestartContext(ctx context.Context) error {
-	return i.goinitd.RestartContext(ctx)
+	return i.control.RestartContext(ctx)
 }
 
 // EnableContext enables the Passwall2 service to run on startup.
 func (i *InitD) EnableContext(ctx context.Context) error {
-	return i.goinitd.EnableContext(ctx)
+	return i.control.EnableContext(ctx)
 }
 
 // DisableContext prevents the Passwall2 service from running on startup.
 func (i *InitD) DisableContext(ctx context.Context) error {
-	return i.goinitd.DisableContext(ctx)
+	return i.control.DisableContext(ctx)
 }

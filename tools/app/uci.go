@@ -1,4 +1,4 @@
-package servicev2
+package app
 
 import (
 	"context"
@@ -51,9 +51,29 @@ type Configuerer interface {
 
 // UCI provides access to Passwall2 UCI configuration.
 type UCI struct {
-	gouci Configuerer
+	config Configuerer
 }
 
 func (s *Service) UCI() *UCI {
 	return s.uci
+}
+
+// Commit persists pending changes below path.
+func (u *UCI) Commit(path ...string) error {
+	return u.CommitContext(context.Background(), path...)
+}
+
+// Revert discards pending changes below path.
+func (u *UCI) Revert(path ...string) error {
+	return u.RevertContext(context.Background(), path...)
+}
+
+// CommitContext persists pending changes below path.
+func (u *UCI) CommitContext(ctx context.Context, path ...string) error {
+	return u.config.CommitContext(ctx, path...)
+}
+
+// RevertContext discards pending changes below path.
+func (u *UCI) RevertContext(ctx context.Context, path ...string) error {
+	return u.config.RevertContext(ctx, path...)
 }

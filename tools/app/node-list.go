@@ -1,4 +1,4 @@
-package servicev2
+package app
 
 import (
 	"context"
@@ -7,12 +7,12 @@ import (
 
 // NodeList provides access to the Passwall2 "nodes" configuration section.
 type NodeList struct {
-	gouci Configuerer
+	config Configuerer
 }
 
 // NodeList returns a handle for the Passwall2 "nodes" configuration section.
 func (u *UCI) NodeList() *NodeList {
-	return &NodeList{gouci: u.gouci}
+	return &NodeList{config: u.config}
 }
 
 // All returns every node defined in the "nodes" section.
@@ -27,7 +27,7 @@ func (n *NodeList) Single(id string) (*Node, error) {
 
 // AllContext returns every node defined in the "nodes" section.
 func (n *NodeList) AllContext(ctx context.Context) ([]*Node, error) {
-	config, err := n.gouci.ShowContext(ctx)
+	config, err := n.config.ShowContext(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -40,7 +40,7 @@ func (n *NodeList) AllContext(ctx context.Context) ([]*Node, error) {
 	nodes := make([]*Node, 0, len(sections))
 	for _, section := range sections {
 		nodes = append(nodes, &Node{
-			gouci: n.gouci,
+			gouci: n.config,
 			id:    section.ID(),
 		})
 	}
@@ -50,7 +50,7 @@ func (n *NodeList) AllContext(ctx context.Context) ([]*Node, error) {
 
 // SingleContext returns the node with the given ID from the "nodes" section.
 func (n *NodeList) SingleContext(ctx context.Context, id string) (*Node, error) {
-	config, err := n.gouci.ShowContext(ctx, id)
+	config, err := n.config.ShowContext(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -61,7 +61,7 @@ func (n *NodeList) SingleContext(ctx context.Context, id string) (*Node, error) 
 	}
 
 	return &Node{
-		gouci: n.gouci,
+		gouci: n.config,
 
 		id: section.ID(),
 	}, nil
@@ -83,7 +83,7 @@ func (n *Node) ID() string {
 // Name returns the handle for the node's "remarks" option.
 func (n *Node) Name() *Value {
 	return &Value{
-		gouci: n.gouci,
+		config: n.gouci,
 
 		path: []string{n.id, "remarks"},
 	}
@@ -92,7 +92,7 @@ func (n *Node) Name() *Value {
 // Protocol returns the handle for the node's "protocol" option.
 func (n *Node) Protocol() *Value {
 	return &Value{
-		gouci: n.gouci,
+		config: n.gouci,
 
 		path: []string{n.id, "protocol"},
 	}
@@ -101,7 +101,7 @@ func (n *Node) Protocol() *Value {
 // Group returns the handle for the node's "group" option.
 func (n *Node) Group() *Value {
 	return &Value{
-		gouci: n.gouci,
+		config: n.gouci,
 
 		path: []string{n.id, "group"},
 	}
